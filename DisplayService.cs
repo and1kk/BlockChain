@@ -40,6 +40,81 @@ public class DisplayService
         }
     }
 
+    public void DisplayMempool(Models.Mempool mempool)
+    {
+        var pendingWithWait = mempool.GetPendingWithWaitingTime();
+
+        Console.ForegroundColor = ConsoleColor.Yellow;
+        Console.WriteLine($"=== Mempool (очікує: {pendingWithWait.Count} | TTL: {mempool.TransactionTtl.TotalSeconds:0} с | видалено прострочених: {mempool.RemovedExpiredCount}) ===");
+        Console.ResetColor();
+
+        if (pendingWithWait.Count == 0)
+        {
+            Console.WriteLine("  (Mempool порожній)");
+            return;
+        }
+
+        foreach (var (tx, waiting, remaining) in pendingWithWait)
+        {
+            bool isExpired = waiting > mempool.TransactionTtl;
+            Console.ForegroundColor = isExpired ? ConsoleColor.Red : ConsoleColor.White;
+            string status = isExpired
+                ? "ПРОСТРОЧЕНА (буде видалена при очищенні)"
+                : $"залишилось {remaining.TotalSeconds:F1} с";
+            Console.WriteLine($"  [ID: {tx.Id}] {tx.From} -> {tx.To} | Сума: {tx.Amount:F2} | Очікування: {waiting.TotalSeconds:F1} с ({status})");
+            Console.ResetColor();
+        }
+    }
+
+    public void DisplayMempool(List<Models.Transactions> mempool)
+    {
+        Console.ForegroundColor = ConsoleColor.Yellow;
+        Console.WriteLine($"Pending Transactions in Mempool ({mempool.Count}):");
+        Console.ResetColor();
+        if (mempool.Count == 0)
+        {
+            Console.WriteLine("  (Mempool is empty)");
+            return;
+        }
+        foreach (var transaction in mempool)
+        {
+            Console.WriteLine($"  [ID: {transaction.Id}] Transaction: From {transaction.From} To {transaction.To} Amount {transaction.Amount}");
+        }
+    }
+
+    public void DisplayMiningStatistics(BlockChain blockChain)
+    {
+        var stats = blockChain.GetMiningStatistics();
+
+        Console.ForegroundColor = ConsoleColor.Cyan;
+        Console.WriteLine("======================================================================");
+        Console.WriteLine("                        СТАТИСТИКА МАЙНІНГУ");
+        Console.WriteLine("======================================================================");
+        Console.ResetColor();
+
+        Console.WriteLine($"  Усього блоків у блокчейні:          {stats.TotalBlocks}");
+        Console.WriteLine($"  Coinbase-транзакцій (винагород):    {stats.CoinbaseTransactionsCount}");
+        Console.WriteLine($"  Звичайних переказів між гаманцями:  {stats.RegularTransactionsCount} (обсяг: {stats.TotalRegularTransfersAmount:F2} монет)");
+
+        if (stats.BlockRewards.Count > 0)
+        {
+            Console.WriteLine();
+            Console.WriteLine("  Coinbase-транзакції по блоках:");
+            foreach (var (blockIndex, minerAddress, reward) in stats.BlockRewards)
+            {
+                Console.WriteLine($"    Блок #{blockIndex,-3} | Майнер: {minerAddress,-12} | Винагорода: +{reward:F2} монет");
+            }
+        }
+
+        Console.WriteLine();
+        Console.ForegroundColor = ConsoleColor.Green;
+        Console.WriteLine($"  >>> Усього створено монет у всьому блокчейні: {stats.TotalCoinsCreated:F2} монет <<<");
+        Console.ResetColor();
+        Console.ForegroundColor = ConsoleColor.Cyan;
+        Console.WriteLine("======================================================================");
+        Console.ResetColor();
+    }
+
     public void SearchBlockByIndex(BlockChain blockChain, int index)
     {
         Console.ForegroundColor = ConsoleColor.Yellow;

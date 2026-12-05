@@ -12,11 +12,56 @@ public class BlockChain
     private readonly MiningService _miningService;
     private readonly WalletService _walletService;
     private readonly TransactionService _transactionService;
+    private readonly int _maxTransactionsPerBlock = 5; // Максимальна кількість транзакцій в одному блоці
     private readonly BalanceService _balanceService;
+    public Mempool Mempool { get; }
     // public string TargetPrefix { get; set; } = "and";
-    private readonly decimal _miningReward = 10; // Початкова нагорода за майнінг блоку
+    private readonly decimal _miningReward = 100; // Початкова нагорода за майнінг блоку
     public readonly int _halvingInterval = 5; // Кількість блоків для зменшення нагороди вдвічі (halving)
     public int Difficulty { get; set; } = 3;
+
+    public record MiningStatistics(
+        int TotalBlocks,
+        int CoinbaseTransactionsCount,
+        int RegularTransactionsCount,
+        decimal TotalCoinsCreated,
+        decimal TotalRegularTransfersAmount,
+        List<(int BlockIndex, string MinerAddress, decimal Reward)> BlockRewards);
+
+    public MiningStatistics GetMiningStatistics()
+    {
+        int coinbaseCount = 0;
+        int regularCount = 0;
+        decimal totalCoinsCreated = 0m;
+        decimal totalRegularAmount = 0m;
+        var blockRewards = new List<(int BlockIndex, string MinerAddress, decimal Reward)>();
+
+        foreach (var block in Chain)
+        {
+            foreach (var tx in block.Transactions)
+            {
+                if (tx.isCoinbase)
+                {
+                    coinbaseCount++;
+                    totalCoinsCreated += tx.Amount;
+                    blockRewards.Add((block.Index, tx.To, tx.Amount));
+                }
+                else
+                {
+                    regularCount++;
+                    totalRegularAmount += tx.Amount;
+                }
+            }
+        }
+
+        return new MiningStatistics(
+            Chain.Count,
+            coinbaseCount,
+            regularCount,
+            totalCoinsCreated,
+            totalRegularAmount,
+            blockRewards);
+    }
 
     public decimal GetCurrentReward()
     {
@@ -58,25 +103,34 @@ public class BlockChain
         }
     }
     // public BlockChain(string targetPrefix = "and")
-    public BlockChain(int difficulty = 3)
+    public BlockChain(int difficulty = 3, int maxTransactionsPerBlock = 5, string? genesisMinerAddress = null, decimal miningReward = 100m, TimeSpan? mempoolTtl = null)
     {
         Chain = new List<Block>();
         // TargetPrefix = targetPrefix;
         Difficulty = difficulty;
+        _maxTransactionsPerBlock = maxTransactionsPerBlock;
+        _miningReward = miningReward;
         _hashingService = new HashingService();
         _miningService = new MiningService();
         _transactionService = new TransactionService();
         _walletService = new WalletService();
         _balanceService = new BalanceService();
-        AddGenesisBlock();
+        Mempool = new Mempool(_transactionService, mempoolTtl);
+        AddGenesisBlock(genesisMinerAddress);
     }
 
-    private void AddGenesisBlock()
+    private void AddGenesisBlock(string? minerAddress = null)
     {
+        var genesisTransactions = new List<Transactions>();
+        if (!string.IsNullOrWhiteSpace(minerAddress))
+        {
+            genesisTransactions.Add(Transactions.CreateCoinbaseTransaction(minerAddress, _miningReward));
+        }
+
         var genesisBlock = new Block
         {
             Index = 0,
-            Transactions = new List<Transactions>(),
+            Transactions = genesisTransactions,
             PrevHash = "0",
             // TimeStamp = DateTime.Parse("2023-06-01"),
             TimeStamp = DateTime.Now,
@@ -112,14 +166,84 @@ public class BlockChain
         return Chain.SelectMany(b => b.Transactions).ToList();
     }
 
+    public List<Transactions> CleanupExpiredMempoolTransactions(bool printLog = true)
+    {
+        var expired = Mempool.RemoveExpiredTransactions();
+        if (expired.Count > 0 && printLog)
+        {
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine($"[Mempool TTL] Очищено прострочених транзакцій (> {Mempool.TransactionTtl.TotalSeconds:0} с): {expired.Count} (усього видалено: {Mempool.RemovedExpiredCount})");
+            foreach (var tx in expired)
+            {
+                Console.WriteLine($"  - Видалено #{tx.Id}: {tx.From} -> {tx.To} ({tx.Amount:F2} монет) — зарезервовані кошти знову доступні відправнику.");
+            }
+            Console.ResetColor();
+        }
+        return expired;
+    }
+
     public decimal GetBalance(string address, List<Transactions>? pendingTransactions = null)
     {
-        return _balanceService.GetBalance(address, GetAllTransactions(), pendingTransactions);
+        if (pendingTransactions == null)
+        {
+            Mempool.RemoveExpiredTransactions();
+        }
+
+        var pending = pendingTransactions ?? Mempool.Pending.ToList();
+        return _balanceService.GetBalance(address, GetAllTransactions(), pending);
+    }
+
+    public (bool isValid, string errorMessage) AddTransactionToMempool(Transactions transaction)
+    {
+        CleanupExpiredMempoolTransactions();
+
+        if (FindTransactionById(transaction.Id) != null)
+        {
+            return (false, $"Транзакція з ID #{transaction.Id} вже існує у блокчейні.");
+        }
+
+        if (Mempool.Pending.Any(t => t.Id == transaction.Id))
+        {
+            return (false, $"Транзакція з ID #{transaction.Id} вже знаходиться у мемпулі.");
+        }
+
+        var balanceCheck = _transactionService.ValidateBalance(
+            transaction,
+            GetAllTransactions(),
+            Mempool.Pending.ToList());
+
+        if (!balanceCheck.isValid)
+        {
+            return (false, balanceCheck.errorMessage);
+        }
+
+        return Mempool.AddTransaction(transaction);
+    }
+
+    public void MineBlock(string minerAddress)
+    {
+        CleanupExpiredMempoolTransactions();
+
+        var pendingTransactions = Mempool.PeekTransactionsFair(_maxTransactionsPerBlock);
+        if (pendingTransactions.Count == 0)
+        {
+            Console.WriteLine("Mempool is empty. Mining block with coinbase reward only...");
+        }
+
+        // Create a coinbase transaction for the miner
+        var coinbaseTransaction = Transactions.CreateCoinbaseTransaction(minerAddress, GetCurrentReward());
+        pendingTransactions.Insert(0, coinbaseTransaction);
+        AddBlock(pendingTransactions, checkBalance: true);
+        Mempool.RemoveTransactions(pendingTransactions);
     }
 
     public void AddBlock(List<Transactions>? transactions = null, string? minerAddress = null, bool? checkBalance = null)
     {
-        transactions ??= new List<Transactions>();
+        if (transactions == null)
+        {
+            CleanupExpiredMempoolTransactions();
+            transactions = Mempool.PeekTransactionsFair(_maxTransactionsPerBlock);
+        }
         bool shouldCheckBalance = checkBalance ?? !string.IsNullOrWhiteSpace(minerAddress);
         var idsInNewBlock = new HashSet<int>();
         var runningTransactions = shouldCheckBalance ? GetAllTransactions() : null;
@@ -177,6 +301,7 @@ public class BlockChain
         // _miningService.MineBlock(newBlock, TargetPrefix);
         _miningService.MineBlock(newBlock, Difficulty);
         Chain.Add(newBlock);
+        Mempool.RemoveTransactions(transactions);
         AdjustDifficulty();
     }
 
@@ -189,7 +314,11 @@ public class BlockChain
 
     public async Task<bool> AddBlockAsync(List<Transactions>? transactions = null, MiningMode? mode = null, CancellationToken cancellationToken = default, string? minerAddress = null, bool? checkBalance = null)
     {
-        transactions ??= new List<Transactions>();
+        if (transactions == null)
+        {
+            CleanupExpiredMempoolTransactions();
+            transactions = Mempool.PeekTransactionsFair(_maxTransactionsPerBlock);
+        }
         bool shouldCheckBalance = checkBalance ?? !string.IsNullOrWhiteSpace(minerAddress);
         var idsInNewBlock = new HashSet<int>();
         var runningTransactions = shouldCheckBalance ? GetAllTransactions() : null;
@@ -245,6 +374,7 @@ public class BlockChain
 
         await _miningService.MineBlockAsync(newBlock, Difficulty, mode, cancellationToken);
         Chain.Add(newBlock);
+        Mempool.RemoveTransactions(transactions);
         AdjustDifficulty();
         return true;
     }
