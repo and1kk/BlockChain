@@ -179,6 +179,7 @@ while (true)
             break;
         case "10":
         {
+            Console.Clear();
             Console.ForegroundColor = ConsoleColor.Magenta;
             Console.WriteLine("======================================================================");
             Console.WriteLine("     ДЗ #7 — СТАТИСТИКА МАЙНІНГУ (ПІДРАХУНОК COINBASE-МОНЕТ)");
@@ -219,10 +220,13 @@ while (true)
 
             Console.WriteLine();
             demoChain.AuditBlockchain();
+            Console.Write("\nНатисніть Enter для повернення в меню...");
+            Console.ReadLine();
             break;
         }
         case "11":
         {
+            Console.Clear();
             Console.ForegroundColor = ConsoleColor.Magenta;
             Console.WriteLine("======================================================================");
             Console.WriteLine("   ДЗ #8 — ТЕРМІН ЖИТТЯ ТРАНЗАКЦІЙ У MEMPOOL (TTL = 60 СЕКУНД)");
@@ -322,6 +326,8 @@ while (true)
             Console.WriteLine($"\nУсього видалено прострочених транзакцій за сесію: {ttlChain.Mempool.RemovedExpiredCount}");
             Console.WriteLine($"Валідність блокчейну: {(ttlChain.IsChainValid() ? "ВАЛІДНИЙ" : "НЕВАЛІДНИЙ")}");
             Console.ResetColor();
+            Console.Write("\nНатисніть Enter для повернення в меню...");
+            Console.ReadLine();
             break;
         }
         case "0":
