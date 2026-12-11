@@ -15,15 +15,17 @@ namespace Models
         public byte[] PublicKey { get; set; } = Array.Empty<byte>();
         public byte[] Signature { get; set; } = Array.Empty<byte>();
         public bool isCoinbase { get; set; } = false;
-        public Transactions(string from, string to, decimal amount, byte[]? publicKey = null)
+        public decimal Fee { get; set; } = 0;
+        public Transactions(string from, string to, decimal amount, byte[]? publicKey = null, decimal fee = 0)
         {
             Id = _nextId++;
             From = from;
             To = to;
             Amount = amount;
-            TimeStamp = DateTime.Now;
+            TimeStamp = DateTime.UtcNow;
             PublicKey = publicKey ?? Array.Empty<byte>();
             isCoinbase = false;
+            Fee = fee;
         }
         public static Transactions CreateCoinbaseTransaction(string minerAddress, decimal amount)
         {
@@ -33,18 +35,18 @@ namespace Models
         }
         public string ToRawString()
         {
-            return $"{From}{To}{Amount}{TimeStamp}";
+            return $"{Id}|{From}|{To}|{Amount}|{Fee}|{TimeStamp}";
         }
 
         public override string ToString()
         {
-            return $"From: {From}, To: {To}, Amount: {Amount}, TimeStamp: {TimeStamp}";
+            return $"From: {From}, To: {To}, Amount: {Amount}, Fee: {Fee}, TimeStamp: {TimeStamp}";
         }
 
         // Метод для отримання даних транзакції у вигляді масиву байтів, які будуть підписані відправником
         public byte[] GetDataToSign()
         {
-            string dataToSign = $"{From}|{To}|{Amount}|{TimeStamp}";
+            string dataToSign = $"{From}|{To}|{Amount}|{Fee}|{TimeStamp}|{Id}";
             return Encoding.UTF8.GetBytes(dataToSign);
         }
     }

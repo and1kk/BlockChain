@@ -10,13 +10,16 @@ var balanceService = new BalanceService();
 var bobWallet = walletService.CreateWallet("Bob");
 var aliceWallet = walletService.CreateWallet("Alice");
 var charlieWallet = walletService.CreateWallet("Charlie");
+var ticketOfficeWallet = walletService.CreateWallet("TicketOffice");
 var blockChainService = new BlockChain(4);
+var ticketOrderService = new TicketOrderService();
 
 var wallets = new Dictionary<string, Wallet>(StringComparer.OrdinalIgnoreCase)
 {
     ["Bob"] = bobWallet,
     ["Alice"] = aliceWallet,
-    ["Charlie"] = charlieWallet
+    ["Charlie"] = charlieWallet,
+    ["TicketOffice"] = ticketOfficeWallet
 };
 
 Wallet GetOrCreateWallet(string name)
@@ -31,19 +34,24 @@ Wallet GetOrCreateWallet(string name)
 
 while (true)
 {
-    Console.WriteLine($"\n=== Меню Блокчейну (Mempool: {blockChainService.Mempool.Count} | Видалено прострочених: {blockChainService.Mempool.RemovedExpiredCount}) ===");
-    Console.WriteLine("1. Mine Block (замайнити блок із мемпулу)");
-    Console.WriteLine("2. Add Transaction (додати транзакцію в мемпул)");
-    Console.WriteLine("3. Display Chain (показати ланцюжок)");
-    Console.WriteLine("4. Display Mempool (показати мемпул, час очікування та видалені)");
-    Console.WriteLine("5. Validate Chain (перевірити валідність)");
-    Console.WriteLine("6. Display Wallet Balances (баланси гаманців)");
-    Console.WriteLine("7. Додати 7 транзакцій у мемпул");
-    Console.WriteLine("8. Справедливий вибір транзакцій (20 від Alice + по 1 від Bob і Charlie)");
-    Console.WriteLine("9. Статистика майнінгу (створені монети з Coinbase-транзакцій)");
-    Console.WriteLine("10. [ДЗ #7] Демо: Статистика майнінгу (2 блоки по 10 монет + переказ)");
-    Console.WriteLine("11. [ДЗ #8] Демо: Термін життя транзакцій у Mempool (TTL = 60 с)");
-    Console.WriteLine("0. Exit (вихід)");
+    Console.WriteLine($"\n=== Blockchain Menu (Mempool: {blockChainService.Mempool.Count} | Expired Removed: {blockChainService.Mempool.RemovedExpiredCount}) ===");
+    Console.WriteLine("1. Mine Block (mine pending transactions from mempool)");
+    Console.WriteLine("2. Add Transaction (custom sender, recipient, amount & fee)");
+    Console.WriteLine("3. Display Blockchain");
+    Console.WriteLine("4. Display Mempool (pending transactions & waiting time)");
+    Console.WriteLine("5. Validate Blockchain");
+    Console.WriteLine("6. Display Wallet Balances");
+    Console.WriteLine("7. Add 7 Sample Transactions to Mempool");
+    Console.WriteLine("8. Fair Selection Demo (20 from Alice + 1 from Bob & Charlie)");
+    Console.WriteLine("9. Mining Statistics (coins created via Coinbase)");
+    Console.WriteLine("10. Fee Priority Mining Demo");
+    Console.WriteLine("11. Security Test: Spoofed Sender (Bob signs as Alice)");
+    Console.WriteLine("12. Fee Validation Test (Fee > Amount & Fee < 0)");
+    Console.WriteLine("13. Economy Audit (balances, fees & mined supply)");
+    Console.WriteLine("14. Balance & Fee Scenarios Demo (50 coins initial balance)");
+    Console.WriteLine("15. Перевірити замовлення (каса квитків на концерт)");
+    Console.WriteLine("16. Демо: Каса квитків на концерт (2 замовлення + Economy Audit)");
+    Console.WriteLine("0. Exit");
     Console.Write("Select an option: ");
 
     var input = Console.ReadLine()?.Trim();
@@ -52,46 +60,56 @@ while (true)
     switch (input)
     {
         case "1":
-            blockChainService.MineBlock(aliceWallet.Address);
+        {
+            Console.Write("Miner wallet name (Enter = Alice): ");
+            string minerName = Console.ReadLine()?.Trim() ?? "";
+            if (string.IsNullOrWhiteSpace(minerName)) minerName = "Alice";
+            var minerWallet = GetOrCreateWallet(minerName);
+            blockChainService.MineBlock(minerWallet.Address);
             break;
+        }
         case "2":
         {
-            Console.Write("Відправник (Enter = Alice): ");
+            Console.Write("Sender (Enter = Alice): ");
             string fromName = Console.ReadLine()?.Trim() ?? "";
             if (string.IsNullOrWhiteSpace(fromName)) fromName = "Alice";
 
-            Console.Write("Отримувач (Enter = Bob): ");
+            Console.Write("Recipient (Enter = Bob): ");
             string toName = Console.ReadLine()?.Trim() ?? "";
             if (string.IsNullOrWhiteSpace(toName)) toName = "Bob";
 
-            Console.Write("Сума (Enter = 5): ");
+            Console.Write("Amount (Enter = 10): ");
             string amountRaw = Console.ReadLine()?.Trim() ?? "";
-            decimal amount = decimal.TryParse(amountRaw, out decimal parsedAmt) ? parsedAmt : 5m;
+            decimal amount = decimal.TryParse(amountRaw, out decimal parsedAmt) ? parsedAmt : 10m;
+
+            Console.Write("Fee (Enter = 1): ");
+            string feeRaw = Console.ReadLine()?.Trim() ?? "";
+            decimal fee = decimal.TryParse(feeRaw, out decimal parsedFee) ? parsedFee : 1m;
 
             var fromWallet = GetOrCreateWallet(fromName);
             var toWallet = GetOrCreateWallet(toName);
 
             try
             {
-                var tx = transactionService.CreateTransaction(fromWallet.Address, toWallet.Address, amount, fromWallet);
+                var tx = transactionService.CreateTransaction(fromWallet.Address, toWallet.Address, amount, fee, fromWallet);
                 var (ok, err) = blockChainService.AddTransactionToMempool(tx);
                 if (ok)
                 {
                     Console.ForegroundColor = ConsoleColor.Green;
-                    Console.WriteLine($"[Mempool] Транзакцію #{tx.Id} ({fromName} -> {toName}, {amount}) додано! У мемпулі: {blockChainService.Mempool.Count}");
+                    Console.WriteLine($"[Mempool] Transaction #{tx.Id} ({fromName} -> {toName}, amount: {amount}, fee: {fee}) added! Pending: {blockChainService.Mempool.Count}");
                     Console.ResetColor();
                 }
                 else
                 {
                     Console.ForegroundColor = ConsoleColor.Red;
-                    Console.WriteLine($"[Mempool] Відхилено: {err}");
+                    Console.WriteLine($"[Mempool] Rejected: {err}");
                     Console.ResetColor();
                 }
             }
             catch (Exception ex)
             {
                 Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine($"[Помилка] {ex.Message}");
+                Console.WriteLine($"[Error] {ex.Message}");
                 Console.ResetColor();
             }
             break;
@@ -110,23 +128,26 @@ while (true)
         }
         case "6":
             Console.WriteLine("Wallet Balances:");
-            Console.WriteLine($"Bob:     {blockChainService.GetBalance(bobWallet.Address):F2}");
-            Console.WriteLine($"Alice:   {blockChainService.GetBalance(aliceWallet.Address):F2}");
-            Console.WriteLine($"Charlie: {blockChainService.GetBalance(charlieWallet.Address):F2}");
+            Console.WriteLine($"Bob:          {blockChainService.GetBalance(bobWallet.Address):F2}");
+            Console.WriteLine($"Alice:        {blockChainService.GetBalance(aliceWallet.Address):F2}");
+            Console.WriteLine($"Charlie:      {blockChainService.GetBalance(charlieWallet.Address):F2}");
+            Console.WriteLine($"TicketOffice: {blockChainService.GetBalance(ticketOfficeWallet.Address):F2}");
             break;
         case "7":
         {
-            Console.WriteLine("=== Додаємо 7 транзакцій від Alice у мемпул (по 10 монет) ===");
+            Console.WriteLine("=== Додаємо 7 транзакцій від Alice у мемпул (по 10 монет з різними комісіями Fee) ===");
             Wallet[] recipients = { bobWallet, charlieWallet };
+            decimal[] sampleFees = { 1m, 5m, 2m, 10m, 3m, 8m, 4m };
             for (int i = 1; i <= 7; i++)
             {
                 var toWallet = recipients[(i - 1) % recipients.Length];
-                var tx = transactionService.CreateTransaction(aliceWallet.Address, toWallet.Address, 10m, aliceWallet);
+                decimal fee = sampleFees[i - 1];
+                var tx = transactionService.CreateTransaction(aliceWallet.Address, toWallet.Address, 10m, fee, aliceWallet);
                 var (ok, err) = blockChainService.AddTransactionToMempool(tx);
                 if (ok)
                 {
                     Console.ForegroundColor = ConsoleColor.Green;
-                    Console.WriteLine($"  [{i}/7] OK: #{tx.Id} Alice -> {toWallet.Name} (10)");
+                    Console.WriteLine($"  [{i}/7] OK: #{tx.Id} Alice -> {toWallet.Name} (сума: 10, комісія: {fee})");
                     Console.ResetColor();
                 }
                 else
@@ -146,27 +167,27 @@ while (true)
             using (var muted = new StringWriter())
             {
                 Console.SetOut(muted);
-                if (blockChainService.GetBalance(aliceWallet.Address) < 40m)
+                if (blockChainService.GetBalance(aliceWallet.Address) < 60m)
                     blockChainService.AddBlock(new List<Transactions>(), aliceWallet.Address);
-                if (blockChainService.GetBalance(bobWallet.Address) < 5m)
+                if (blockChainService.GetBalance(bobWallet.Address) < 6m)
                     blockChainService.AddBlock(new List<Transactions>(), bobWallet.Address);
-                if (blockChainService.GetBalance(charlieWallet.Address) < 5m)
+                if (blockChainService.GetBalance(charlieWallet.Address) < 6m)
                     blockChainService.AddBlock(new List<Transactions>(), charlieWallet.Address);
                 Console.SetOut(originalOut);
             }
 
-            // Alice: 20 транзакцій по 2 монети (40), Bob: 1 (5), Charlie: 1 (5)
+            // Alice: 20 транзакцій по 2 монети + 1 fee (60), Bob: 1 (5 + 1 fee), Charlie: 1 (5 + 1 fee)
             int added = 0;
             for (int i = 1; i <= 20; i++)
             {
-                var tx = transactionService.CreateTransaction(aliceWallet.Address, bobWallet.Address, 2m, aliceWallet);
+                var tx = transactionService.CreateTransaction(aliceWallet.Address, bobWallet.Address, 2m, 1m, aliceWallet);
                 if (blockChainService.AddTransactionToMempool(tx).isValid) added++;
             }
 
-            var bobTx = transactionService.CreateTransaction(bobWallet.Address, charlieWallet.Address, 5m, bobWallet);
+            var bobTx = transactionService.CreateTransaction(bobWallet.Address, charlieWallet.Address, 5m, 1m, bobWallet);
             if (blockChainService.AddTransactionToMempool(bobTx).isValid) added++;
 
-            var charlieTx = transactionService.CreateTransaction(charlieWallet.Address, aliceWallet.Address, 5m, charlieWallet);
+            var charlieTx = transactionService.CreateTransaction(charlieWallet.Address, aliceWallet.Address, 5m, 1m, charlieWallet);
             if (blockChainService.AddTransactionToMempool(charlieTx).isValid) added++;
 
             Console.ForegroundColor = ConsoleColor.Green;
@@ -179,155 +200,414 @@ while (true)
             break;
         case "10":
         {
-            Console.Clear();
             Console.ForegroundColor = ConsoleColor.Magenta;
-            Console.WriteLine("======================================================================");
-            Console.WriteLine("     ДЗ #7 — СТАТИСТИКА МАЙНІНГУ (ПІДРАХУНОК COINBASE-МОНЕТ)");
-            Console.WriteLine("======================================================================");
+            Console.WriteLine("=== АВТО-ДЕМО: КОМІСІЇ (FEE) ТА ПРІОРИТЕТНИЙ МАЙНІНГ ===");
             Console.ResetColor();
-
-            var demoChain = new BlockChain(difficulty: 3, miningReward: 10m);
-            var demoAlice = walletService.CreateWallet("Alice");
-            var demoBob = walletService.CreateWallet("Bob");
-
-            Console.WriteLine($"\nГаманці: Alice ({demoAlice.Address}), Bob ({demoBob.Address})");
-            Console.WriteLine($"Винагорода за майнінг блоку: {demoChain.GetCurrentReward():F2} монет\n");
 
             Console.ForegroundColor = ConsoleColor.Yellow;
-            Console.WriteLine("[Крок 1] Майнимо 2 блоки з винагородою по 10 монет для Alice...");
+            Console.WriteLine("\n[1/6] Майнимо початковий блок для Alice (+100 монет)...");
             Console.ResetColor();
-            demoChain.MineBlock(demoAlice.Address);
-            demoChain.MineBlock(demoAlice.Address);
-
-            Console.WriteLine($"\nБаланси після майнінгу 2 блоків: Alice = {demoChain.GetBalance(demoAlice.Address):F2}, Bob = {demoChain.GetBalance(demoBob.Address):F2}\n");
-            displayService.DisplayMiningStatistics(demoChain);
+            blockChainService.MineBlock(aliceWallet.Address);
 
             Console.ForegroundColor = ConsoleColor.Yellow;
-            Console.WriteLine("\n[Крок 2] Виконуємо звичайний переказ Alice -> Bob на 7.00 монет (без нової Coinbase-винагороди)...");
+            Console.WriteLine("\n[2/6] Додаємо транзакції від Alice з різними комісіями Fee (1, 5, 2, 10, 3, 8, 4)...");
             Console.ResetColor();
-            var transferTx = transactionService.CreateTransaction(demoAlice.Address, demoBob.Address, 7m, demoAlice);
-            demoChain.AddBlock(new List<Transactions> { transferTx }, minerAddress: null, checkBalance: true);
+            Wallet[] demoRecipients = { bobWallet, charlieWallet };
+            decimal[] demoFees = { 1m, 5m, 2m, 10m, 3m, 8m, 4m };
+            for (int i = 0; i < demoFees.Length; i++)
+            {
+                var toWallet = demoRecipients[i % demoRecipients.Length];
+                var tx = transactionService.CreateTransaction(aliceWallet.Address, toWallet.Address, 10m, demoFees[i], aliceWallet);
+                var (ok, err) = blockChainService.AddTransactionToMempool(tx);
+                if (ok)
+                {
+                    Console.ForegroundColor = ConsoleColor.Green;
+                    Console.WriteLine($"  [{i + 1}/7] OK: #{tx.Id} Alice -> {toWallet.Name} (сума: 10, комісія: {demoFees[i]})");
+                    Console.ResetColor();
+                }
+                else
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    Console.WriteLine($"  [{i + 1}/7] Відхилено: {err}");
+                    Console.ResetColor();
+                }
+            }
 
-            Console.WriteLine($"\nБаланси після переказу: Alice = {demoChain.GetBalance(demoAlice.Address):F2}, Bob = {demoChain.GetBalance(demoBob.Address):F2}");
-            Console.WriteLine($"Перевірка: загальна сума на гаманцях = {demoChain.GetBalance(demoAlice.Address) + demoChain.GetBalance(demoBob.Address):F2} монет\n");
-
-            displayService.DisplayMiningStatistics(demoChain);
-
-            var stats = demoChain.GetMiningStatistics();
-            Console.ForegroundColor = stats.TotalCoinsCreated == 20m ? ConsoleColor.Green : ConsoleColor.Red;
-            Console.WriteLine($"\n[Перевірка] Створено монет після звичайного переказу: {stats.TotalCoinsCreated:F2} (очікувано: 20.00 — НЕ змінилось!)");
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine("\n[3/6] Стан Mempool ДО майнінгу:");
             Console.ResetColor();
+            displayService.DisplayMempool(blockChainService.Mempool);
 
-            Console.WriteLine();
-            demoChain.AuditBlockchain();
-            Console.Write("\nНатисніть Enter для повернення в меню...");
-            Console.ReadLine();
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine("\n[4/6] Майнимо блок (макс. 5 транзакцій, обираються з найбільшою комісією Fee)...");
+            Console.ResetColor();
+            blockChainService.MineBlock(aliceWallet.Address);
+
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine("\n[5/6] Весь ланцюжок (у новому блоці Coinbase = винагорода + сума комісій):");
+            Console.ResetColor();
+            displayService.DisplayChain(blockChainService);
+
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine("[6/6] Залишок у Mempool, баланси та валідність:");
+            Console.ResetColor();
+            displayService.DisplayMempool(blockChainService.Mempool);
+            Console.WriteLine($"\nБаланси: Alice = {blockChainService.GetBalance(aliceWallet.Address):F2} | Bob = {blockChainService.GetBalance(bobWallet.Address):F2} | Charlie = {blockChainService.GetBalance(charlieWallet.Address):F2}");
+            Console.ForegroundColor = ConsoleColor.Green;
+            Console.WriteLine($"Is Chain valid? {blockChainService.IsChainValid()}");
+            Console.ResetColor();
             break;
         }
         case "11":
         {
-            Console.Clear();
+            if (blockChainService.GetBalance(aliceWallet.Address) < 11m)
+            {
+                blockChainService.MineBlock(aliceWallet.Address);
+            }
+
+            try
+            {
+                var tx = transactionService.CreateTransaction(aliceWallet.Address, bobWallet.Address, 10m, 1m, bobWallet);
+                var (ok, err) = blockChainService.AddTransactionToMempool(tx);
+                if (!ok)
+                {
+                    Console.WriteLine(err);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(ex.Message);
+            }
+            break;
+        }
+        case "12":
+        {
+            if (blockChainService.GetBalance(aliceWallet.Address) < 30m)
+            {
+                blockChainService.MineBlock(aliceWallet.Address);
+            }
+
+            try
+            {
+                var tx1 = transactionService.CreateTransaction(aliceWallet.Address, bobWallet.Address, 10m, 15m, aliceWallet);
+                var (ok, err) = blockChainService.AddTransactionToMempool(tx1);
+                if (!ok) Console.WriteLine(err);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(ex.Message);
+            }
+
+            try
+            {
+                var tx2 = transactionService.CreateTransaction(aliceWallet.Address, bobWallet.Address, 10m, -5m, aliceWallet);
+                var (ok, err) = blockChainService.AddTransactionToMempool(tx2);
+                if (!ok) Console.WriteLine(err);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(ex.Message);
+            }
+            break;
+        }
+        case "13":
+            displayService.DisplayEconomyAudit(blockChainService, wallets.Values);
+            break;
+        case "14":
+        {
+            Console.ForegroundColor = ConsoleColor.Cyan;
+            Console.WriteLine("======================================================================");
+            Console.WriteLine("     BALANCE & FEE SCENARIOS DEMO (INITIAL BALANCE = 50, MINER = CHARLIE)");
+            Console.WriteLine("======================================================================");
+            Console.ResetColor();
+
+            // --- SCENARIO 1 ---
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine("\n[Scenario 1] Multiple transactions totaling exact balance (50) -> Alice balance = 0");
+            Console.ResetColor();
+            var chain1 = new BlockChain(3, miningReward: 50m);
+            chain1.MineBlock(aliceWallet.Address);
+            Console.WriteLine($"Initial balance -> Alice: {chain1.GetBalance(aliceWallet.Address):F2}");
+
+            var s1Tx1 = transactionService.CreateTransaction(aliceWallet.Address, bobWallet.Address, 20m, 5m, aliceWallet);
+            var (s1Ok1, s1Err1) = chain1.AddTransactionToMempool(s1Tx1);
+            Console.WriteLine($"  Tx1 (20 + 5 fee = 25): {(s1Ok1 ? "Accepted" : $"Rejected ({s1Err1})")}");
+
+            var s1Tx2 = transactionService.CreateTransaction(aliceWallet.Address, bobWallet.Address, 20m, 5m, aliceWallet);
+            var (s1Ok2, s1Err2) = chain1.AddTransactionToMempool(s1Tx2);
+            Console.WriteLine($"  Tx2 (20 + 5 fee = 25): {(s1Ok2 ? "Accepted" : $"Rejected ({s1Err2})")}");
+
+            chain1.MineBlock(charlieWallet.Address);
+            int s1Confirmed = chain1.Chain[^1].Transactions.Count(t => !t.isCoinbase);
+            Console.ForegroundColor = ConsoleColor.Green;
+            Console.WriteLine($"  Confirmed in block #{chain1.Chain[^1].Index}: {s1Confirmed} transactions");
+            Console.WriteLine($"  Balances -> Alice: {chain1.GetBalance(aliceWallet.Address):F2} | Bob: {chain1.GetBalance(bobWallet.Address):F2} | Charlie (miner): {chain1.GetBalance(charlieWallet.Address):F2}");
+            Console.WriteLine($"  Is Chain valid? {chain1.IsChainValid()}");
+            Console.ResetColor();
+
+            // --- SCENARIO 2 ---
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine("\n[Scenario 2] Two transactions exceeding available balance (50) -> 2nd rejected");
+            Console.ResetColor();
+            var chain2 = new BlockChain(3, miningReward: 50m);
+            chain2.MineBlock(aliceWallet.Address);
+            Console.WriteLine($"Initial balance -> Alice: {chain2.GetBalance(aliceWallet.Address):F2}");
+
+            var s2Tx1 = transactionService.CreateTransaction(aliceWallet.Address, bobWallet.Address, 30m, 5m, aliceWallet);
+            var (s2Ok1, s2Err1) = chain2.AddTransactionToMempool(s2Tx1);
+            Console.ForegroundColor = s2Ok1 ? ConsoleColor.Green : ConsoleColor.Red;
+            Console.WriteLine($"  Tx1 (30 + 5 fee = 35): {(s2Ok1 ? "Accepted" : $"Rejected ({s2Err1})")}");
+            Console.ResetColor();
+
+            var s2Tx2 = transactionService.CreateTransaction(aliceWallet.Address, bobWallet.Address, 20m, 5m, aliceWallet);
+            var (s2Ok2, s2Err2) = chain2.AddTransactionToMempool(s2Tx2);
+            Console.ForegroundColor = !s2Ok2 ? ConsoleColor.Green : ConsoleColor.Red;
+            Console.WriteLine($"  Tx2 (20 + 5 fee = 25): {(s2Ok2 ? "Accepted" : $"Rejected -> {s2Err2}")}");
+            Console.ResetColor();
+
+            chain2.MineBlock(charlieWallet.Address);
+            Console.WriteLine($"  Balances after mining by Charlie -> Alice: {chain2.GetBalance(aliceWallet.Address):F2} | Bob: {chain2.GetBalance(bobWallet.Address):F2} | Charlie: {chain2.GetBalance(charlieWallet.Address):F2}");
+
+            // --- SCENARIO 3 ---
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine("\n[Scenario 3] Alice (50) sends 40 with fee 2 -> mined by Charlie -> confirmed in block");
+            Console.ResetColor();
+            var chain3 = new BlockChain(3, miningReward: 50m);
+            chain3.MineBlock(aliceWallet.Address);
+            Console.WriteLine($"Initial balance -> Alice: {chain3.GetBalance(aliceWallet.Address):F2}");
+
+            var s3Tx = transactionService.CreateTransaction(aliceWallet.Address, bobWallet.Address, 40m, 2m, aliceWallet);
+            var (s3Ok, s3Err) = chain3.AddTransactionToMempool(s3Tx);
+            Console.WriteLine($"  Tx (40 + 2 fee = 42): {(s3Ok ? "Accepted" : $"Rejected ({s3Err})")}");
+
+            chain3.MineBlock(charlieWallet.Address);
+            bool s3InBlock = chain3.Chain[^1].Transactions.Any(t => t.Id == s3Tx.Id);
+            Console.ForegroundColor = ConsoleColor.Green;
+            Console.WriteLine($"  Transaction #{s3Tx.Id} included in block #{chain3.Chain[^1].Index}: {s3InBlock}");
+            Console.WriteLine($"  Balances -> Alice: {chain3.GetBalance(aliceWallet.Address):F2} | Bob: {chain3.GetBalance(bobWallet.Address):F2} | Charlie (miner): {chain3.GetBalance(charlieWallet.Address):F2}");
+            Console.WriteLine($"  Is Chain valid? {chain3.IsChainValid()}");
+            Console.ResetColor();
+            break;
+        }
+        case "15":
+        {
+            if (ticketOrderService.Orders.Count == 0)
+            {
+                Console.ForegroundColor = ConsoleColor.Yellow;
+                Console.WriteLine("Замовлень на квитки ще немає.");
+                Console.ResetColor();
+                Console.Write("Створити нове замовлення зараз? (y/n, або запустіть пункт 16 для повного демо): ");
+                var createChoice = Console.ReadLine()?.Trim();
+                if (!string.Equals(createChoice, "y", StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+
+                Console.Write("Покупець (Enter = Alice): ");
+                string buyerName = Console.ReadLine()?.Trim() ?? "";
+                if (string.IsNullOrWhiteSpace(buyerName)) buyerName = "Alice";
+                var buyerWallet = GetOrCreateWallet(buyerName);
+
+                Console.Write("Назва концерту (Enter = Rock Concert 2026): ");
+                string concertName = Console.ReadLine()?.Trim() ?? "";
+                if (string.IsNullOrWhiteSpace(concertName)) concertName = "Rock Concert 2026";
+
+                Console.Write("Ціна квитка (Enter = 25): ");
+                string priceRaw = Console.ReadLine()?.Trim() ?? "";
+                decimal price = decimal.TryParse(priceRaw, out decimal parsedPrice) ? parsedPrice : 25m;
+
+                Console.Write("Комісія Fee (Enter = 2): ");
+                string feeRaw = Console.ReadLine()?.Trim() ?? "";
+                decimal fee = decimal.TryParse(feeRaw, out decimal parsedFee) ? parsedFee : 2m;
+
+                try
+                {
+                    var tx = transactionService.CreateTransaction(
+                        buyerWallet.Address,
+                        ticketOfficeWallet.Address,
+                        price,
+                        fee,
+                        buyerWallet);
+                    var (ok, err) = blockChainService.AddTransactionToMempool(tx);
+                    if (!ok)
+                    {
+                        Console.ForegroundColor = ConsoleColor.Red;
+                        Console.WriteLine($"[Помилка оплати] {err}");
+                        Console.ResetColor();
+                        break;
+                    }
+
+                    var order = ticketOrderService.CreateOrder(
+                        concertName,
+                        buyerWallet.Name,
+                        buyerWallet.Address,
+                        ticketOfficeWallet.Address,
+                        price,
+                        fee,
+                        tx.Id);
+
+                    Console.ForegroundColor = ConsoleColor.Green;
+                    Console.WriteLine($"Створено замовлення #{order.OrderId} (Tx ID: #{tx.Id}) та додано платіж до мемпулу.");
+                    Console.ResetColor();
+                }
+                catch (Exception ex)
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    Console.WriteLine($"[Error] {ex.Message}");
+                    Console.ResetColor();
+                    break;
+                }
+            }
+
+            var checkResults = ticketOrderService.CheckAllOrders(blockChainService);
+            displayService.DisplayTicketOrderCheckResults(checkResults);
+            break;
+        }
+        case "16":
+        {
+            const string concertName = "Rock Concert 2026";
+            const decimal ticketPrice = 25m;
+            const decimal ticketFee = 2m;
+
             Console.ForegroundColor = ConsoleColor.Magenta;
             Console.WriteLine("======================================================================");
-            Console.WriteLine("   ДЗ #8 — ТЕРМІН ЖИТТЯ ТРАНЗАКЦІЙ У MEMPOOL (TTL = 60 СЕКУНД)");
+            Console.WriteLine("     ДЕМО: КАСА КВИТКІВ НА КОНЦЕРТ (2 ЗАМОВЛЕННЯ + ECONOMY AUDIT)");
             Console.WriteLine("======================================================================");
             Console.ResetColor();
 
-            var ttlChain = new BlockChain(difficulty: 3, miningReward: 100m, mempoolTtl: TimeSpan.FromSeconds(60));
-            var demoAlice = walletService.CreateWallet("Alice");
-            var demoBob = walletService.CreateWallet("Bob");
-            var demoCharlie = walletService.CreateWallet("Charlie");
-            var demoMiner = walletService.CreateWallet("Miner");
-
-            Console.WriteLine($"\nГаманці: Alice ({demoAlice.Address}), Bob ({demoBob.Address}), Charlie ({demoCharlie.Address}), Miner ({demoMiner.Address})");
-            Console.WriteLine($"Термін життя транзакції у Mempool (TTL): {ttlChain.Mempool.TransactionTtl.TotalSeconds:0} секунд\n");
-
-            Console.ForegroundColor = ConsoleColor.Yellow;
-            Console.WriteLine("[Крок 1] Майнимо початковий блок для Alice (+100 монет)...");
-            Console.ResetColor();
-            ttlChain.MineBlock(demoAlice.Address);
-            Console.WriteLine($"Доступний баланс Alice: {ttlChain.GetBalance(demoAlice.Address):F2} монет\n");
-
-            Console.ForegroundColor = ConsoleColor.Yellow;
-            Console.WriteLine("[Крок 2] Alice створює транзакцію #1: Alice -> Bob на 80.00 монет (додаємо у Mempool, НЕ майнимо)...");
-            Console.ResetColor();
-            var tx1 = transactionService.CreateTransaction(demoAlice.Address, demoBob.Address, 80m, demoAlice);
-            var (ok1, err1) = ttlChain.AddTransactionToMempool(tx1);
-            if (ok1)
+            // 1. Забезпечуємо баланс покупця Alice (якщо монет недостатньо — майнимо початковий блок)
+            decimal requiredForTwoOrders = (ticketPrice + ticketFee) * 2;
+            if (blockChainService.GetBalance(aliceWallet.Address) < requiredForTwoOrders)
             {
-                Console.ForegroundColor = ConsoleColor.Green;
-                Console.WriteLine($"  [OK] Транзакцію #{tx1.Id} (Alice -> Bob, 80.00) додано до Mempool.");
+                Console.ForegroundColor = ConsoleColor.Yellow;
+                Console.WriteLine($"\n[Крок 1] Поповнюємо баланс покупця Alice (майнимо початковий блок)...");
                 Console.ResetColor();
+                blockChainService.MineBlock(aliceWallet.Address);
             }
-            else
+            Console.WriteLine($"Початковий баланс Alice: {blockChainService.GetBalance(aliceWallet.Address):F2} монет.");
+
+            // 2. Створюємо Замовлення #1 та додаємо платіж у мемпул
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine($"\n[Крок 2] Створюємо Замовлення #1 ({concertName}, ціна: {ticketPrice:F2}, комісія: {ticketFee:F2}) -> платіж у мемпул...");
+            Console.ResetColor();
+            var tx1 = transactionService.CreateTransaction(
+                aliceWallet.Address,
+                ticketOfficeWallet.Address,
+                ticketPrice,
+                ticketFee,
+                aliceWallet);
+            var (ok1, err1) = blockChainService.AddTransactionToMempool(tx1);
+            if (!ok1)
             {
                 Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine($"  [Помилка] {err1}");
+                Console.WriteLine($"Помилка додавання платежу #1: {err1}");
                 Console.ResetColor();
+                break;
             }
-            Console.WriteLine($"  Доступний баланс Alice (з урахуванням резерву 80.00): {ttlChain.GetBalance(demoAlice.Address):F2} монет");
-            displayService.DisplayMempool(ttlChain.Mempool);
+            var order1 = ticketOrderService.CreateOrder(
+                concertName,
+                aliceWallet.Name,
+                aliceWallet.Address,
+                ticketOfficeWallet.Address,
+                ticketPrice,
+                ticketFee,
+                tx1.Id);
+            Console.WriteLine($"  Збережено Замовлення #{order1.OrderId} -> Payment Tx ID: #{order1.PaymentTransactionId}");
 
+            // Перевіряємо Замовлення #1 поки платіж у мемпулі
+            var checkOrder1Pending = new List<TicketOrderService.TicketOrderCheckResult>
+            {
+                ticketOrderService.CheckOrder(order1, blockChainService)
+            };
+            displayService.DisplayTicketOrderCheckResults(
+                checkOrder1Pending,
+                "ПЕРЕВІРКА ЗАМОВЛЕННЯ #1 (ПЛАТІЖ У МЕМПУЛІ)");
+
+            // 3. Підтверджуємо перший платіж (майнер Charlie)
             Console.ForegroundColor = ConsoleColor.Yellow;
-            Console.WriteLine("\n[Крок 3] Alice намагається зробити новий переказ Alice -> Charlie на 50.00 монет (поки 80.00 зарезервовано)...");
+            Console.WriteLine("\n[Крок 3] Підтверджуємо перший платіж (майнер Charlie майнить блок)...");
             Console.ResetColor();
-            var tx2 = transactionService.CreateTransaction(demoAlice.Address, demoCharlie.Address, 50m, demoAlice);
-            var (ok2, err2) = ttlChain.AddTransactionToMempool(tx2);
+            blockChainService.MineBlock(charlieWallet.Address);
+
+            // 4. Створюємо Замовлення #2 за ТАКОЮ САМОЮ ціною та додаємо платіж до мемпулу
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine($"\n[Крок 4] Створюємо Замовлення #2 за такою самою ціною ({ticketPrice:F2}, комісія: {ticketFee:F2}) -> платіж у мемпул...");
+            Console.ResetColor();
+            var tx2 = transactionService.CreateTransaction(
+                aliceWallet.Address,
+                ticketOfficeWallet.Address,
+                ticketPrice,
+                ticketFee,
+                aliceWallet);
+            var (ok2, err2) = blockChainService.AddTransactionToMempool(tx2);
             if (!ok2)
             {
                 Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine($"  [ВІДХИЛЕНО] Переказ неможливий через зарезервовані кошти: {err2}");
+                Console.WriteLine($"Помилка додавання платежу #2: {err2}");
                 Console.ResetColor();
+                break;
             }
+            var order2 = ticketOrderService.CreateOrder(
+                concertName,
+                aliceWallet.Name,
+                aliceWallet.Address,
+                ticketOfficeWallet.Address,
+                ticketPrice,
+                ticketFee,
+                tx2.Id);
+            Console.WriteLine($"  Збережено Замовлення #{order2.OrderId} -> Payment Tx ID: #{order2.PaymentTransactionId}");
 
+            // 5. Перевірка ОБОХ замовлень ДО підтвердження другого платежу
             Console.ForegroundColor = ConsoleColor.Yellow;
-            Console.WriteLine("\n[Крок 4] Очікуємо 30 секунд (перевіряємо час очікування транзакції у Mempool)...");
+            Console.WriteLine("\n[Крок 5] Пункт «Перевірити замовлення» ДО підтвердження другого платежу (каса має видати 1 квиток):");
             Console.ResetColor();
-            Thread.Sleep(TimeSpan.FromSeconds(30));
-            displayService.DisplayMempool(ttlChain.Mempool);
-
-            Console.ForegroundColor = ConsoleColor.Yellow;
-            Console.WriteLine("\n[Крок 5] Очікуємо ще 31 секунду (загалом > 60 с — завершення терміну життя транзакції)...");
-            Console.ResetColor();
-            Thread.Sleep(TimeSpan.FromSeconds(31));
-            displayService.DisplayMempool(ttlChain.Mempool);
-
-            Console.ForegroundColor = ConsoleColor.Yellow;
-            Console.WriteLine("\n[Крок 6] Alice повторно надсилає переказ Alice -> Charlie на 50.00 монет...");
-            Console.ResetColor();
-            var tx3 = transactionService.CreateTransaction(demoAlice.Address, demoCharlie.Address, 50m, demoAlice);
-            var (ok3, err3) = ttlChain.AddTransactionToMempool(tx3);
-            if (ok3)
+            var beforeSecondConfirm = new List<TicketOrderService.TicketOrderCheckResult>
             {
-                Console.ForegroundColor = ConsoleColor.Green;
-                Console.WriteLine($"  [OK] Транзакцію #{tx3.Id} (Alice -> Charlie, 50.00) ПРИЙНЯТО до Mempool!");
-                Console.ResetColor();
-            }
-            else
-            {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine($"  [Помилка] {err3}");
-                Console.ResetColor();
-            }
-            Console.WriteLine($"  Доступний баланс Alice після резерву 50.00: {ttlChain.GetBalance(demoAlice.Address):F2} монет");
-            displayService.DisplayMempool(ttlChain.Mempool);
+                ticketOrderService.CheckOrder(order1, blockChainService),
+                ticketOrderService.CheckOrder(order2, blockChainService)
+            };
+            displayService.DisplayTicketOrderCheckResults(
+                beforeSecondConfirm,
+                "ОБИДВА ЗАМОВЛЕННЯ ДО ПІДТВЕРДЖЕННЯ ДРУГОГО ПЛАТЕЖУ");
 
+            // 6. Підтверджуємо другий платіж (майнер Charlie)
             Console.ForegroundColor = ConsoleColor.Yellow;
-            Console.WriteLine("\n[Крок 7] Miner майнить блок (перед майнінгом також очищається Mempool)...");
+            Console.WriteLine("\n[Крок 6] Підтверджуємо другий платіж (майнер Charlie майнить блок)...");
             Console.ResetColor();
-            ttlChain.MineBlock(demoMiner.Address);
+            blockChainService.MineBlock(charlieWallet.Address);
 
-            Console.WriteLine("\nПідсумкові баланси після майнінгу:");
-            Console.WriteLine($"  Alice:   {ttlChain.GetBalance(demoAlice.Address):F2} монет (було 100, надіслала 50 до Charlie)");
-            Console.WriteLine($"  Bob:     {ttlChain.GetBalance(demoBob.Address):F2} монет (прострочена транзакція на 80 видалена)");
-            Console.WriteLine($"  Charlie: {ttlChain.GetBalance(demoCharlie.Address):F2} монет (отримав 50 від Alice)");
-            Console.WriteLine($"  Miner:   {ttlChain.GetBalance(demoMiner.Address):F2} монет (винагорода за майнінг)");
-            Console.ForegroundColor = ConsoleColor.Green;
-            Console.WriteLine($"\nУсього видалено прострочених транзакцій за сесію: {ttlChain.Mempool.RemovedExpiredCount}");
-            Console.WriteLine($"Валідність блокчейну: {(ttlChain.IsChainValid() ? "ВАЛІДНИЙ" : "НЕВАЛІДНИЙ")}");
+            // 7. Перевірка ОБОХ замовлень ПІСЛЯ підтвердження другого платежу
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine("\n[Крок 7] Пункт «Перевірити замовлення» ПІСЛЯ підтвердження другого платежу (кожне замовлення має свій номер):");
             Console.ResetColor();
-            Console.Write("\nНатисніть Enter для повернення в меню...");
-            Console.ReadLine();
+            var afterSecondConfirm = new List<TicketOrderService.TicketOrderCheckResult>
+            {
+                ticketOrderService.CheckOrder(order1, blockChainService),
+                ticketOrderService.CheckOrder(order2, blockChainService)
+            };
+            displayService.DisplayTicketOrderCheckResults(
+                afterSecondConfirm,
+                "ОБИДВА ЗАМОВЛЕННЯ ПІСЛЯ ПІДТВЕРДЖЕННЯ ДРУГОГО ПЛАТЕЖУ");
+
+            // 8. Повторна перевірка — номери квитків залишаються тими самими
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine("\n[Крок 8] Повторна перевірка обох замовлень (номери квитків мають залишитися тими самими):");
+            Console.ResetColor();
+            var recheckResults = new List<TicketOrderService.TicketOrderCheckResult>
+            {
+                ticketOrderService.CheckOrder(order1, blockChainService),
+                ticketOrderService.CheckOrder(order2, blockChainService)
+            };
+            displayService.DisplayTicketOrderCheckResults(
+                recheckResults,
+                "ПОВТОРНА ПЕРЕВІРКА ЗАМОВЛЕНЬ (ІДЕМПОТЕНТНІСТЬ НОМЕРІВ КВИТКІВ)");
+
+            // 9. Economy Audit + пояснення, куди пішли комісії
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine("\n[Крок 9] Запускаємо Economy Audit:");
+            Console.ResetColor();
+            displayService.DisplayEconomyAudit(blockChainService, wallets.Values);
+            displayService.DisplayFeeExplanation(blockChainService, wallets.Values);
             break;
         }
         case "0":

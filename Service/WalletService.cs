@@ -19,7 +19,7 @@ namespace Service
         public string GetAddress(byte[] publicKey)
         {
             byte[] hash = SHA256.Create().ComputeHash(publicKey);
-            return Convert.ToHexString(hash).ToLower()[..10];
+            return Convert.ToHexString(hash).ToLower()[..40];
         }
 
         public bool VerifySignature(byte[] data, byte[] signature, byte[] publicKey)
@@ -27,6 +27,15 @@ namespace Service
             using var ecdsa = ECDsa.Create(); // Створення нового екземпляру ECDsa для перевірки підпису
             ecdsa.ImportSubjectPublicKeyInfo(publicKey, out _); // Считування публічного ключа
             return ecdsa.VerifyData(data, signature, HashAlgorithmName.SHA256); // Перевірка підпису даних за допомогою публічного ключа
+        }
+        public static bool IsValidAddress(string address)
+        {
+            if (string.IsNullOrWhiteSpace(address) || address.Length != 40)
+            {
+                return false;
+            }
+
+            return address.All(char.IsAsciiHexDigit);
         }
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using BlockChainP33;
 using Models;
 using WalletApp;
 
@@ -8,9 +9,9 @@ namespace Service
     {
         private readonly WalletService _walletService = new WalletService();
         private readonly BalanceService _balanceService = new BalanceService();
-        public Transactions CreateTransaction(string from, string to, decimal amount, Wallet wallet)
+        public Transactions CreateTransaction(string from, string to, decimal amount, decimal fee, Wallet wallet)
         {
-            var tx = new Transactions(from, to, amount, wallet.PublicKey);
+            var tx = new Transactions(from, to, amount, wallet.PublicKey, fee);
             tx.Signature = wallet.Sign(tx.GetDataToSign());
 
             var validationResult = ValidateTransaction(tx);
@@ -21,6 +22,32 @@ namespace Service
 
             return tx;
         }
+
+        public Transactions CreateTransaction(string from, string to, decimal amount, Wallet wallet)
+            => CreateTransaction(from, to, amount, 0m, wallet);
+
+        public (bool isValid, string errorMessage) ValidateTransactionBalance(Transactions transaction, List<Block> chain, List<Transactions>? mempool = null)
+        {
+            var validationResult = ValidateTransaction(transaction);
+
+            if (!validationResult.isValid)
+            {
+                return validationResult;
+            }
+
+            if (transaction.isCoinbase)
+            {
+                return (true, string.Empty);
+            }
+
+            if (!_balanceService.HasSufficientBalance(transaction.From, transaction.Amount + transaction.Fee, chain, mempool))
+            {
+                return (false, "Insufficient balance for the transaction.");
+            }
+
+            return (true, string.Empty);
+        }
+
         public (bool isValid, string errorMessage) ValidateBalance(Transactions transaction, List<Transactions> allTransactions, List<Transactions>? pendingTransactions = null)
         {
             if (transaction.isCoinbase)
@@ -28,10 +55,11 @@ namespace Service
                 return (true, string.Empty);
             }
 
-            if (!_balanceService.HasSufficientBalance(transaction.From, transaction.Amount, allTransactions, pendingTransactions))
+            decimal totalCost = transaction.Amount + transaction.Fee;
+            if (!_balanceService.HasSufficientBalance(transaction.From, transaction.Amount, transaction.Fee, allTransactions, pendingTransactions))
             {
                 decimal currentBalance = _balanceService.GetBalance(transaction.From, allTransactions, pendingTransactions);
-                return (false, $"Insufficient balance for {transaction.From} (available balance: {currentBalance}, required: {transaction.Amount}).");
+                return (false, $"Insufficient balance for {transaction.From} (available balance: {currentBalance}, required: {totalCost} = {transaction.Amount} + {transaction.Fee} fee).");
             }
 
             return ValidateTransaction(transaction);
@@ -41,9 +69,9 @@ namespace Service
         {
             if (transaction.isCoinbase)
             {
-                if (string.IsNullOrWhiteSpace(transaction.To))
+                if (!WalletService.IsValidAddress(transaction.To))
                 {
-                    return (false, "Miner recipient address is required for coinbase transaction.");
+                    return (false, "Invalid miner recipient address for coinbase transaction.");
                 }
                 if (transaction.Amount <= 0)
                 {
@@ -52,17 +80,29 @@ namespace Service
                 return (true, string.Empty);
             }
 
-            if (string.IsNullOrWhiteSpace(transaction.From))
+            if (!WalletService.IsValidAddress(transaction.From))
             {
-                return (false, "Sender address is required.");
+                return (false, "Invalid sender address.");
             }
-            if (string.IsNullOrWhiteSpace(transaction.To))
+            if (!WalletService.IsValidAddress(transaction.To))
             {
-                return (false, "Recipient address is required.");
+                return (false, "Invalid recipient address.");
             }
+            // if (string.Equals(transaction.From, transaction.To, StringComparison.OrdinalIgnoreCase))
+            // {
+            //     return (false, "Sender and recipient addresses cannot be the same.");
+            // }
             if (transaction.Amount <= 0)
             {
                 return (false, "Transaction amount must be greater than zero.");
+            }
+            if (transaction.Fee < 0)
+            {
+                return (false, "Transaction fee cannot be negative.");
+            }
+            if (transaction.Fee > transaction.Amount)
+            {
+                return (false, "Transaction fee cannot be greater than the transaction amount.");
             }
             if (transaction.PublicKey == null || transaction.PublicKey.Length == 0)
             {

@@ -1,5 +1,6 @@
 using Models;
 using Service;
+using WalletApp;
 
 namespace BlockChainP33;
 
@@ -14,6 +15,7 @@ public class BlockChain
     private readonly TransactionService _transactionService;
     private readonly int _maxTransactionsPerBlock = 5; // Максимальна кількість транзакцій в одному блоці
     private readonly BalanceService _balanceService;
+    private readonly MerkleService _merkleService;
     public Mempool Mempool { get; }
     // public string TargetPrefix { get; set; } = "and";
     private readonly decimal _miningReward = 100; // Початкова нагорода за майнінг блоку
@@ -61,6 +63,80 @@ public class BlockChain
             totalCoinsCreated,
             totalRegularAmount,
             blockRewards);
+    }
+
+    public record EconomyAuditReport(
+        List<(string Name, string Address, decimal Balance)> WalletBalances,
+        decimal TotalWalletBalances,
+        decimal TotalFeesPaid,
+        decimal TotalMinedCoinsWithoutFees,
+        bool IsBalanced);
+
+    public EconomyAuditReport GetEconomyAudit(IEnumerable<Wallet>? knownWallets = null)
+    {
+        var allTransactions = GetAllTransactions();
+        var walletNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var addresses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (knownWallets != null)
+        {
+            foreach (var wallet in knownWallets)
+            {
+                if (!string.IsNullOrWhiteSpace(wallet.Address))
+                {
+                    addresses.Add(wallet.Address);
+                    walletNames[wallet.Address] = wallet.Name;
+                }
+            }
+        }
+
+        decimal totalCoinbase = 0m;
+        decimal totalFeesPaid = 0m;
+
+        foreach (var tx in allTransactions)
+        {
+            if (tx.isCoinbase)
+            {
+                totalCoinbase += tx.Amount;
+                if (!string.IsNullOrWhiteSpace(tx.To))
+                {
+                    addresses.Add(tx.To);
+                }
+            }
+            else
+            {
+                totalFeesPaid += tx.Fee;
+                if (!string.IsNullOrWhiteSpace(tx.From))
+                {
+                    addresses.Add(tx.From);
+                }
+                if (!string.IsNullOrWhiteSpace(tx.To))
+                {
+                    addresses.Add(tx.To);
+                }
+            }
+        }
+
+        var walletBalances = new List<(string Name, string Address, decimal Balance)>();
+        decimal totalWalletBalances = 0m;
+
+        foreach (var address in addresses)
+        {
+            decimal balance = _balanceService.GetBalance(address, allTransactions);
+            string name = walletNames.TryGetValue(address, out var knownName) ? knownName : "Unknown";
+            walletBalances.Add((name, address, balance));
+            totalWalletBalances += balance;
+        }
+
+        decimal totalMinedWithoutFees = totalCoinbase - totalFeesPaid;
+        bool isBalanced = totalWalletBalances == totalMinedWithoutFees;
+
+        return new EconomyAuditReport(
+            walletBalances,
+            totalWalletBalances,
+            totalFeesPaid,
+            totalMinedWithoutFees,
+            isBalanced);
     }
 
     public decimal GetCurrentReward()
@@ -111,6 +187,7 @@ public class BlockChain
         _maxTransactionsPerBlock = maxTransactionsPerBlock;
         _miningReward = miningReward;
         _hashingService = new HashingService();
+        _merkleService = new MerkleService(_hashingService);
         _miningService = new MiningService();
         _transactionService = new TransactionService();
         _walletService = new WalletService();
@@ -131,9 +208,10 @@ public class BlockChain
         {
             Index = 0,
             Transactions = genesisTransactions,
+            MerkleRoot = _merkleService.ComputeMerkleRoot(genesisTransactions),
             PrevHash = "0",
             // TimeStamp = DateTime.Parse("2023-06-01"),
-            TimeStamp = DateTime.Now,
+            TimeStamp = DateTime.UtcNow,
             Nonce = 0,
             DifficultyAtMining = Difficulty
         };
@@ -224,17 +302,67 @@ public class BlockChain
     {
         CleanupExpiredMempoolTransactions();
 
-        var pendingTransactions = Mempool.PeekTransactionsFair(_maxTransactionsPerBlock);
+        var pendingTransactions = Mempool.PeekTransactions(_maxTransactionsPerBlock);
         if (pendingTransactions.Count == 0)
         {
             Console.WriteLine("Mempool is empty. Mining block with coinbase reward only...");
         }
 
+        var totalFee = pendingTransactions.Sum(tx => tx.Fee);
         // Create a coinbase transaction for the miner
-        var coinbaseTransaction = Transactions.CreateCoinbaseTransaction(minerAddress, GetCurrentReward());
+        var coinbaseTransaction = Transactions.CreateCoinbaseTransaction(minerAddress, GetCurrentReward() + totalFee);
         pendingTransactions.Insert(0, coinbaseTransaction);
         AddBlock(pendingTransactions, checkBalance: true);
         Mempool.RemoveTransactions(pendingTransactions);
+    }
+
+    private bool ValidateBlockTransactions(List<Transactions> transactions, List<Block> chain, bool checkBalance = true)
+    {
+        if (transactions == null || transactions.Count == 0 || transactions.Count > _maxTransactionsPerBlock + 1 || transactions.Any(t => t == null))
+        {
+            return false;
+        }
+
+        var coinbaseTransactions = transactions.Where(t => t.isCoinbase).ToList();
+        if (coinbaseTransactions.Count != 1 || !transactions[0].isCoinbase)
+        {
+            return false;
+        }
+
+        var coinbaseValidation = _transactionService.ValidateTransaction(transactions[0]);
+        if (!coinbaseValidation.isValid)
+        {
+            return false;
+        }
+
+        var acceptedTransactions = new List<Transactions>();
+        var idsInNewBlock = new HashSet<int> { transactions[0].Id };
+
+        foreach (var transaction in transactions.Skip(1))
+        {
+            if (transaction.isCoinbase)
+            {
+                return false;
+            }
+
+            if (!idsInNewBlock.Add(transaction.Id) || FindTransactionById(transaction.Id) != null)
+            {
+                return false;
+            }
+
+            var validationResult = checkBalance
+                ? _transactionService.ValidateTransactionBalance(transaction, chain, acceptedTransactions)
+                : _transactionService.ValidateTransaction(transaction);
+
+            if (!validationResult.isValid)
+            {
+                return false;
+            }
+
+            acceptedTransactions.Add(transaction);
+        }
+
+        return true;
     }
 
     public void AddBlock(List<Transactions>? transactions = null, string? minerAddress = null, bool? checkBalance = null)
@@ -244,47 +372,21 @@ public class BlockChain
             CleanupExpiredMempoolTransactions();
             transactions = Mempool.PeekTransactionsFair(_maxTransactionsPerBlock);
         }
+
         bool shouldCheckBalance = checkBalance ?? !string.IsNullOrWhiteSpace(minerAddress);
-        var idsInNewBlock = new HashSet<int>();
-        var runningTransactions = shouldCheckBalance ? GetAllTransactions() : null;
 
-        foreach (var tx in transactions)
-        {
-            var (isValid, message) = shouldCheckBalance
-                ? _transactionService.ValidateBalance(tx, runningTransactions!)
-                : _transactionService.ValidateTransaction(tx);
-
-            if (!isValid)
-            {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine($"[Помилка] Невалідна транзакція ({message}): {tx.ToRawString()}");
-                Console.ResetColor();
-                return;
-            }
-            if (!idsInNewBlock.Add(tx.Id))
-            {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine($"[Помилка] Дублювання ID транзакції у новому блоці: {tx.ToRawString()}");
-                Console.ResetColor();
-                return;
-            }
-            if (FindTransactionById(tx.Id) != null)
-            {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine($"[Помилка] Транзакція з таким ID вже існує у блокчейні: {tx.ToRawString()}");
-                Console.ResetColor();
-                return;
-            }
-
-            runningTransactions?.Add(tx);
-        }
-
-        //надо же создать копию что бы не удалять транзакции из списка, который передали в метод
+        // Створюємо копію, щоб не змінювати список, переданий у метод
         var transactionsCopy = new List<Transactions>(transactions);
         if (!string.IsNullOrWhiteSpace(minerAddress))
         {
             decimal currentReward = GetCurrentReward();
-            transactionsCopy.Add(Transactions.CreateCoinbaseTransaction(minerAddress, currentReward));
+            decimal totalFee = transactionsCopy.Sum(tx => tx.Fee);
+            transactionsCopy.Insert(0, Transactions.CreateCoinbaseTransaction(minerAddress, currentReward + totalFee));
+        }
+
+        if (!ValidateBlockTransactions(transactionsCopy, Chain, shouldCheckBalance))
+        {
+            throw new InvalidOperationException("Invalid transactions in the block.");
         }
 
         var lastBlock = Chain[Chain.Count - 1];
@@ -292,8 +394,9 @@ public class BlockChain
         {
             Index = lastBlock.Index + 1,
             Transactions = transactionsCopy,
+            MerkleRoot = _merkleService.ComputeMerkleRoot(transactionsCopy),
             PrevHash = lastBlock.Hash,
-            TimeStamp = DateTime.Now,
+            TimeStamp = DateTime.UtcNow,
             Nonce = 0,
             DifficultyAtMining = Difficulty
         };
@@ -358,7 +461,8 @@ public class BlockChain
         if (!string.IsNullOrWhiteSpace(minerAddress))
         {
             decimal currentReward = GetCurrentReward();
-            transactionsCopy.Add(Transactions.CreateCoinbaseTransaction(minerAddress, currentReward));
+            decimal totalFee = transactionsCopy.Sum(tx => tx.Fee);
+            transactionsCopy.Add(Transactions.CreateCoinbaseTransaction(minerAddress, currentReward + totalFee));
         }
 
         var lastBlock = Chain[Chain.Count - 1];
@@ -366,8 +470,9 @@ public class BlockChain
         {
             Index = lastBlock.Index + 1,
             Transactions = transactionsCopy,
+            MerkleRoot = _merkleService.ComputeMerkleRoot(transactionsCopy),
             PrevHash = lastBlock.Hash,
-            TimeStamp = DateTime.Now,
+            TimeStamp = DateTime.UtcNow,
             Nonce = 0,
             DifficultyAtMining = Difficulty
         };
@@ -385,13 +490,17 @@ public class BlockChain
         Console.WriteLine($"\n=== ПОРІВНЯННЯ 4 РЕЖИМІВ МАЙНІНГУ (Однакова складність: Difficulty = {difficulty}) ===");
         Console.ResetColor();
 
-        var fixedTime = new DateTime(2026, 11, 15, 19, 0, 0);
+        var fixedTime = new DateTime(2026, 11, 15, 19, 0, 0, DateTimeKind.Utc);
         var sampleTx = new Transactions("Alex", "Bob", 250m) { Id = 999, TimeStamp = fixedTime };
+
+        var sampleTxs = new List<Transactions> { sampleTx };
+        var sampleMerkleRoot = _merkleService.ComputeMerkleRoot(sampleTxs);
 
         Block CreateIdenticalBlock() => new Block
         {
             Index = Chain.Count,
-            Transactions = new List<Transactions> { sampleTx },
+            Transactions = sampleTxs,
+            MerkleRoot = sampleMerkleRoot,
             PrevHash = "00000BENCHMARK_BLOCK_2026_ASYNC_TEST",
             TimeStamp = fixedTime,
             Nonce = 0,
@@ -505,7 +614,16 @@ public List<Block> SearchTransactionsBySender(string name)
         {
             var currentBlock = Chain[i];
 
-            // 1. Перевірка правильності Hash поточного блоку
+            // 1. Перевірка MerkleRoot поточного блоку
+            string recalculatedMerkleRoot = _merkleService.ComputeMerkleRoot(currentBlock.Transactions);
+            if (currentBlock.MerkleRoot != recalculatedMerkleRoot)
+            {
+                firstInvalidBlockIndex = currentBlock.Index;
+                errorReason = $"Неправильний MerkleRoot у блоці #{currentBlock.Index} (збережений: {currentBlock.MerkleRoot}, перерахований: {recalculatedMerkleRoot})";
+                return false;
+            }
+
+            // 2. Перевірка правильності Hash поточного блоку
             string recalculatedHash = _hashingService.ComputeBlockHash(currentBlock);
             if (currentBlock.Hash != recalculatedHash)
             {
@@ -564,7 +682,17 @@ public List<Block> SearchTransactionsBySender(string name)
         {
             var currentBlock = Chain[i];
 
-            // 1. Перевірка Hash кожного блоку
+            // 1. Перевірка MerkleRoot кожного блоку
+            string recalculatedMerkleRoot = _merkleService.ComputeMerkleRoot(currentBlock.Transactions);
+            if (currentBlock.MerkleRoot != recalculatedMerkleRoot)
+            {
+                issues.Add((
+                    currentBlock.Index,
+                    $"Порушення цілісності MerkleRoot (збережений: {currentBlock.MerkleRoot}, перерахований: {recalculatedMerkleRoot})"
+                ));
+            }
+
+            // 2. Перевірка Hash кожного блоку
             string recalculatedHash = _hashingService.ComputeBlockHash(currentBlock);
             if (currentBlock.Hash != recalculatedHash)
             {
@@ -673,7 +801,13 @@ public List<Block> SearchTransactionsBySender(string name)
             var currentBlock = Chain[i];
             var previousBlock = Chain[i - 1];
 
-            // 1. Перевірка хешу поточного блоку
+            // 1. Перевірка MerkleRoot поточного блоку
+            if (currentBlock.MerkleRoot != _merkleService.ComputeMerkleRoot(currentBlock.Transactions))
+            {
+                return false;
+            }
+
+            // 2. Перевірка хешу поточного блоку
             if (currentBlock.Hash != _hashingService.ComputeBlockHash(currentBlock))
             {
                 return false;
@@ -704,7 +838,18 @@ public List<Block> SearchTransactionsBySender(string name)
         {
             var currentBlock = Chain[i];
 
-            // 1. Перевірка хешу поточного блоку
+            // 1. Перевірка MerkleRoot поточного блоку
+            string recalculatedMerkleRoot = _merkleService.ComputeMerkleRoot(currentBlock.Transactions);
+            if (currentBlock.MerkleRoot != recalculatedMerkleRoot)
+            {
+                Console.ForegroundColor = ConsoleColor.Red;
+                Console.WriteLine($"[Порушення!] Перший пошкоджений блок: #{currentBlock.Index}");
+                Console.WriteLine($"Причина: Неправильний MerkleRoot (збережений: {currentBlock.MerkleRoot}, перерахований: {recalculatedMerkleRoot})");
+                Console.ResetColor();
+                return currentBlock;
+            }
+
+            // 2. Перевірка хешу поточного блоку
             string recalculatedHash = _hashingService.ComputeBlockHash(currentBlock);
             if (currentBlock.Hash != recalculatedHash)
             {

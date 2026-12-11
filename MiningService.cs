@@ -101,8 +101,7 @@ public class MiningService
         Console.WriteLine($"[CPU 1-Thread] Старт звичайного майнінгу блока #{block.Index} в 1 потік (Difficulty: {difficulty}, Шукаємо: '{target}')...");
         Console.ResetColor();
 
-        var stringTransactions = string.Concat(block.Transactions.Select(t => t.ToRawString()));
-        string prefixStr = $"{block.Index}{block.TimeStamp}{block.PrevHash}{stringTransactions}{block.DifficultyAtMining}";
+        string prefixStr = $"{block.Index}{block.TimeStamp}{block.PrevHash}{block.MerkleRoot}{block.DifficultyAtMining}";
 
         using var sha256 = SHA256.Create();
         int winningNonce = 0;
@@ -150,8 +149,7 @@ public class MiningService
         Console.WriteLine($"[CPU Multi-Thread] Старт багатопотокового майнінгу блока #{block.Index} у {threadCount} потоків (Difficulty: {difficulty}, Шукаємо: '{target}')...");
         Console.ResetColor();
 
-        var stringTransactions = string.Concat(block.Transactions.Select(t => t.ToRawString()));
-        string prefixStr = $"{block.Index}{block.TimeStamp}{block.PrevHash}{stringTransactions}{block.DifficultyAtMining}";
+        string prefixStr = $"{block.Index}{block.TimeStamp}{block.PrevHash}{block.MerkleRoot}{block.DifficultyAtMining}";
 
         int winningNonce = int.MaxValue;
         string winningHash = string.Empty;
@@ -227,8 +225,7 @@ public class MiningService
         Console.WriteLine($"[GPU 1-Stream] Старт майнінгу блока #{block.Index} в 1 потік подачі (Difficulty: {difficulty}, Шукаємо: '{target}')...");
         Console.ResetColor();
 
-        var stringTransactions = string.Concat(block.Transactions.Select(t => t.ToRawString()));
-        string prefixStr = $"{block.Index}{block.TimeStamp}{block.PrevHash}{stringTransactions}{block.DifficultyAtMining}";
+        string prefixStr = $"{block.Index}{block.TimeStamp}{block.PrevHash}{block.MerkleRoot}{block.DifficultyAtMining}";
         byte[] prefixBytes = Encoding.UTF8.GetBytes(prefixStr);
 
         using var gpuPrefix = _gpuAccelerator.Allocate1D(prefixBytes);
@@ -282,8 +279,7 @@ public class MiningService
         Console.WriteLine($"[GPU Multi-Stream] Старт багатопотокового GPU-майнінгу блока #{block.Index} (Difficulty: {difficulty}, Шукаємо: '{target}')...");
         Console.ResetColor();
 
-        var stringTransactions = string.Concat(block.Transactions.Select(t => t.ToRawString()));
-        string prefixStr = $"{block.Index}{block.TimeStamp}{block.PrevHash}{stringTransactions}{block.DifficultyAtMining}";
+        string prefixStr = $"{block.Index}{block.TimeStamp}{block.PrevHash}{block.MerkleRoot}{block.DifficultyAtMining}";
         byte[] prefixBytes = Encoding.UTF8.GetBytes(prefixStr);
 
         using var gpuPrefix = _gpuAccelerator.Allocate1D(prefixBytes);

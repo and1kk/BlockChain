@@ -32,7 +32,7 @@ namespace Models
         // Очищає мемпул від транзакцій, які очікують підтвердження понад TransactionTtl (за замовчуванням 60 секунд)
         public List<Transactions> RemoveExpiredTransactions()
         {
-            var now = DateTime.Now;
+            var now = DateTime.UtcNow;
             var expired = new List<Transactions>();
 
             for (int i = _transactions.Count - 1; i >= 0; i--)
@@ -57,7 +57,7 @@ namespace Models
         {
             if (_addedAt.TryGetValue(transaction.Id, out var addedTime))
             {
-                var elapsed = DateTime.Now - addedTime;
+                var elapsed = DateTime.UtcNow - addedTime;
                 return elapsed < TimeSpan.Zero ? TimeSpan.Zero : elapsed;
             }
 
@@ -66,7 +66,7 @@ namespace Models
 
         public IReadOnlyList<(Transactions Transaction, TimeSpan WaitingTime, TimeSpan RemainingTime)> GetPendingWithWaitingTime()
         {
-            var now = DateTime.Now;
+            var now = DateTime.UtcNow;
             var result = new List<(Transactions, TimeSpan, TimeSpan)>(_transactions.Count);
 
             foreach (var tx in _transactions)
@@ -106,13 +106,13 @@ namespace Models
             }
 
             _transactions.Add(transaction);
-            _addedAt[transaction.Id] = DateTime.Now;
+            _addedAt[transaction.Id] = DateTime.UtcNow;
             return (true, string.Empty);
         }
 
         public List<Transactions> PeekTransactions(int max)
         {
-            return _transactions.Take(max).ToList();
+            return _transactions.OrderByDescending(tx => tx.Fee).Take(max).ToList();
         }
 
         // Справедливий вибір транзакцій (Round-Robin): по 1 від кожного відправника, потім решта по колу

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Text;  
+using System.Linq;
+using System.Text;
+using BlockChainP33;
 
 namespace Service
 {
@@ -12,13 +14,13 @@ namespace Service
 
             foreach (var transaction in transactions)
             {
-                if (transaction.To == address)
+                if (string.Equals(transaction.To, address, StringComparison.OrdinalIgnoreCase))
                 {
                     balance += transaction.Amount;
                 }
-                if (transaction.From == address)
+                if (string.Equals(transaction.From, address, StringComparison.OrdinalIgnoreCase))
                 {
-                    balance -= transaction.Amount;
+                    balance -= (transaction.Amount + transaction.Fee);
                 }
             }
 
@@ -28,9 +30,9 @@ namespace Service
             {
                 foreach (var pendingTx in pendingTransactions)
                 {
-                    if (pendingTx.From == address)
+                    if (string.Equals(pendingTx.From, address, StringComparison.OrdinalIgnoreCase))
                     {
-                        balance -= pendingTx.Amount;
+                        balance -= (pendingTx.Amount + pendingTx.Fee);
                     }
                 }
             }
@@ -40,9 +42,21 @@ namespace Service
 
         public bool HasSufficientBalance(string address, decimal amount, List<Models.Transactions> transactions, List<Models.Transactions>? pendingTransactions = null)
         {
-            if (amount <= 0) return false;
+            return HasSufficientBalance(address, amount, 0m, transactions, pendingTransactions);
+        }
+
+        public bool HasSufficientBalance(string address, decimal amount, decimal fee, List<Models.Transactions> transactions, List<Models.Transactions>? pendingTransactions = null)
+        {
+            if (amount <= 0 || fee < 0) return false;
+            decimal total = amount + fee;
             decimal balance = GetBalance(address, transactions, pendingTransactions);
-            return balance >= amount && (balance - amount) >= 0;
+            return balance >= total;
+        }
+
+        public bool HasSufficientBalance(string address, decimal amount, List<Block> chain, List<Models.Transactions>? mempool = null)
+        {
+            var allTransactions = chain.SelectMany(b => b.Transactions).ToList();
+            return HasSufficientBalance(address, amount, 0m, allTransactions, mempool);
         }
         
     }
