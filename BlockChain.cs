@@ -1,4 +1,4 @@
-using Models;
+﻿using Models;
 using Service;
 using WalletApp;
 
@@ -407,6 +407,25 @@ public class BlockChain
         Mempool.RemoveTransactions(transactions);
         AdjustDifficulty();
     }
+
+    /// <summary>
+    /// Шукає транзакцію за Id у всьому ланцюжку, будує Merkle-доказ і перевіряє його проти MerkleRoot її блоку.
+    /// </summary>
+    public bool VerifyTransactionInChain(string txId)
+    {
+        foreach (var block in Chain)
+        {
+            int index = block.Transactions.FindIndex(t => t.Id.ToString() == txId);
+            if (index == -1) continue;
+
+            var proof = _merkleService.BuildProof(block.Transactions, index);
+            var txHash = _merkleService.HashTransaction(block.Transactions[index]);
+            return _merkleService.VerifyProof(txHash, proof, block.MerkleRoot);
+        }
+        return false; // транзакції немає в жодному блоці
+    }
+
+    public MerkleService MerkleService => _merkleService;
 
     public void SetMiningMode(MiningMode mode)
     {

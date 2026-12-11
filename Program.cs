@@ -1,4 +1,4 @@
-using BlockChainP33;
+﻿using BlockChainP33;
 using Models;
 using Service;
 using WalletApp;
@@ -51,6 +51,8 @@ while (true)
     Console.WriteLine("14. Balance & Fee Scenarios Demo (50 coins initial balance)");
     Console.WriteLine("15. Перевірити замовлення (каса квитків на концерт)");
     Console.WriteLine("16. Демо: Каса квитків на концерт (2 замовлення + Economy Audit)");
+    Console.WriteLine("17. Merkle demo: maxTransactionsPerBlock = 4, 2, 1 (дерево та довжина доказу)");
+    Console.WriteLine("18. VerifyTransactionInChain(txId)");
     Console.WriteLine("0. Exit");
     Console.Write("Select an option: ");
 
@@ -608,6 +610,46 @@ while (true)
             Console.ResetColor();
             displayService.DisplayEconomyAudit(blockChainService, wallets.Values);
             displayService.DisplayFeeExplanation(blockChainService, wallets.Values);
+            break;
+        }
+        case "17":
+        {
+            string Short(string h) => h.Length > 8 ? h[..8] : h;
+            foreach (int maxTx in new[] { 4, 2, 1 })
+            {
+                var chain = new BlockChain(2, maxTx);
+                var txs = new List<Transactions>();
+                for (int i = 1; i < maxTx; i++) // maxTx-1 звичайних + 1 coinbase = maxTx у блоці
+                    txs.Add(transactionService.CreateTransaction(aliceWallet.Address, bobWallet.Address, i, 0.1m, aliceWallet));
+                chain.AddBlock(txs, aliceWallet.Address, false); // coinbase додається автоматично
+                var block = chain.Chain[^1];
+                var ms = chain.MerkleService;
+
+                Console.ForegroundColor = ConsoleColor.Cyan;
+                Console.WriteLine($"\n===== maxTransactionsPerBlock = {maxTx} (транзакцій у блоці: {block.Transactions.Count}) =====");
+                Console.ResetColor();
+                var levels = ms.BuildTreeLevels(block.Transactions);
+                for (int l = levels.Count - 1; l >= 0; l--)
+                    Console.WriteLine($"  Рівень {l} {(l == levels.Count - 1 ? "(корінь)" : l == 0 ? "(листки)" : "")}: " + string.Join("  ", levels[l].Select(Short)));
+                Console.WriteLine($"  MerkleRoot: {Short(block.MerkleRoot)}...  Висота дерева: {levels.Count - 1}");
+                for (int i = 0; i < block.Transactions.Count; i++)
+                {
+                    var proof = ms.BuildProof(block.Transactions, i);
+                    bool ok = ms.VerifyProof(ms.HashTransaction(block.Transactions[i]), proof, block.MerkleRoot);
+                    string steps = proof.Count == 0 ? "(порожній)" : string.Join(" ", proof.Select(p => $"{(p.IsLeft ? "L" : "R")}:{Short(p.Hash)}"));
+                    Console.WriteLine($"  Tx #{block.Transactions[i].Id}: довжина доказу = {proof.Count} {steps} -> {(ok ? "OK" : "FAIL")}");
+                }
+                if (maxTx == 1)
+                    Console.WriteLine("  => Єдиний листок і є коренем: хеш транзакції == MerkleRoot, тож доказ порожній, а перевірка = просте порівняння.");
+            }
+            break;
+        }
+        case "18":
+        {
+            Console.Write("Transaction Id: ");
+            string txId = Console.ReadLine()?.Trim() ?? "";
+            bool found = blockChainService.VerifyTransactionInChain(txId);
+            Console.WriteLine(found ? $"[Merkle] Транзакція {txId} є в блоці, доказ коректний." : $"[Merkle] Транзакцію {txId} не знайдено або доказ невірний.");
             break;
         }
         case "0":
