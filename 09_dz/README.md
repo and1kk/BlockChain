@@ -18,6 +18,12 @@
 4. Підтверджено платіж 2 → замовлення 1: `TKT-0001`, замовлення 2: `TKT-0002`. Повторна перевірка — номери ті самі.
 5. Economy Audit.
 
+Скріншоти реального виконання (xfce4-terminal):
+
+![Початок демо](01_ticket_office_demo_start.png)
+
+![Завершення демо та Economy Audit](01_ticket_office_demo_end.png)
+
 Повний вивід консолі: [`01_console_output.txt`](01_console_output.txt).
 
 ## Economy Audit: куди пішли комісії
