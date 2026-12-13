@@ -210,8 +210,7 @@ public class BlockChain
             Transactions = genesisTransactions,
             MerkleRoot = _merkleService.ComputeMerkleRoot(genesisTransactions),
             PrevHash = "0",
-            // TimeStamp = DateTime.Parse("2023-06-01"),
-            TimeStamp = DateTime.UtcNow,
+            TimeStamp = new DateTime(2023, 6, 1, 0, 0, 0, DateTimeKind.Utc),
             Nonce = 0,
             DifficultyAtMining = Difficulty
         };
@@ -298,7 +297,7 @@ public class BlockChain
         return Mempool.AddTransaction(transaction);
     }
 
-    public void MineBlock(string minerAddress)
+    public Block MineBlock(string minerAddress)
     {
         CleanupExpiredMempoolTransactions();
 
@@ -312,8 +311,9 @@ public class BlockChain
         // Create a coinbase transaction for the miner
         var coinbaseTransaction = Transactions.CreateCoinbaseTransaction(minerAddress, GetCurrentReward() + totalFee);
         pendingTransactions.Insert(0, coinbaseTransaction);
-        AddBlock(pendingTransactions, checkBalance: true);
+        var newBlock = AddBlock(pendingTransactions, checkBalance: true);
         Mempool.RemoveTransactions(pendingTransactions);
+        return newBlock;
     }
 
     private bool ValidateBlockTransactions(List<Transactions> transactions, List<Block> chain, bool checkBalance = true)
@@ -345,7 +345,7 @@ public class BlockChain
                 return false;
             }
 
-            if (!idsInNewBlock.Add(transaction.Id) || FindTransactionById(transaction.Id) != null)
+            if (!idsInNewBlock.Add(transaction.Id) || chain.Any(b => b.Transactions.Any(t => t.Id == transaction.Id)))
             {
                 return false;
             }
@@ -365,7 +365,7 @@ public class BlockChain
         return true;
     }
 
-    public void AddBlock(List<Transactions>? transactions = null, string? minerAddress = null, bool? checkBalance = null)
+    public Block AddBlock(List<Transactions>? transactions = null, string? minerAddress = null, bool? checkBalance = null)
     {
         if (transactions == null)
         {
@@ -406,6 +406,86 @@ public class BlockChain
         Chain.Add(newBlock);
         Mempool.RemoveTransactions(transactions);
         AdjustDifficulty();
+        return newBlock;
+    }
+
+    public bool TryAddBlock(Block block)
+    {
+        if (!ValidateBlock(block, Chain))
+        {
+            return false;
+        }
+
+        Chain.Add(block);
+        Mempool.RemoveTransactions(block.Transactions);
+        RevalidateMempool();
+        AdjustDifficulty();
+        return true;
+    }
+
+    private void RevalidateMempool()
+    {
+        var rejectedTransactions = new List<Transactions>();
+        var acceptedPending = new List<Transactions>();
+
+        foreach (var transaction in Mempool.Pending)
+        {
+            bool alreadyInChain = Chain.Any(b => b.Transactions.Any(t => t.Id == transaction.Id));
+            if (alreadyInChain)
+            {
+                rejectedTransactions.Add(transaction);
+                continue;
+            }
+
+            var validationResult = _transactionService.ValidateTransactionBalance(transaction, Chain, acceptedPending);
+            if (!validationResult.isValid)
+            {
+                rejectedTransactions.Add(transaction);
+            }
+            else
+            {
+                acceptedPending.Add(transaction);
+            }
+        }
+
+        Mempool.RemoveTransactions(rejectedTransactions);
+    }
+
+    private bool ValidateBlock(Block block, List<Block> chain)
+    {
+        if (block == null || block.Transactions == null || block.Transactions.Count == 0 || chain == null || chain.Count == 0)
+        {
+            return false;
+        }
+
+        if (!ValidateBlockTransactions(block.Transactions, chain, checkBalance: true))
+        {
+            return false;
+        }
+
+        var lastBlock = chain.Last();
+        if (block.PrevHash != lastBlock.Hash)
+        {
+            return false;
+        }
+
+        if (block.Hash != _hashingService.ComputeBlockHash(block))
+        {
+            return false;
+        }
+
+        int blockDifficulty = block.DifficultyAtMining > 0 ? block.DifficultyAtMining : Difficulty;
+        if (block.Hash.Length < blockDifficulty || block.Hash.Substring(0, blockDifficulty) != new string('0', blockDifficulty))
+        {
+            return false;
+        }
+
+        if (block.MerkleRoot != _merkleService.ComputeMerkleRoot(block.Transactions))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -817,32 +897,7 @@ public List<Block> SearchTransactionsBySender(string name)
     {
         for (int i = 1; i < Chain.Count; i++)
         {
-            var currentBlock = Chain[i];
-            var previousBlock = Chain[i - 1];
-
-            // 1. Перевірка MerkleRoot поточного блоку
-            if (currentBlock.MerkleRoot != _merkleService.ComputeMerkleRoot(currentBlock.Transactions))
-            {
-                return false;
-            }
-
-            // 2. Перевірка хешу поточного блоку
-            if (currentBlock.Hash != _hashingService.ComputeBlockHash(currentBlock))
-            {
-                return false;
-            }
-
-            // 2. Перевірка хешу попереднього блоку
-            if (currentBlock.PrevHash != previousBlock.Hash)
-            {
-                return false;
-            }
-
-            // 3. Перевірка префіксу майнінгу
-            // if (!currentBlock.Hash.StartsWith(TargetPrefix, StringComparison.OrdinalIgnoreCase))
-            int blockDifficulty = currentBlock.DifficultyAtMining > 0 ? currentBlock.DifficultyAtMining : Difficulty;
-            string target = new string('0', blockDifficulty);
-            if (!currentBlock.Hash.StartsWith(target))
+            if (!ValidateBlock(Chain[i], Chain.Take(i).ToList()))
             {
                 return false;
             }

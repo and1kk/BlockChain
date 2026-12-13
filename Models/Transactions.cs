@@ -16,6 +16,11 @@ namespace Models
         public byte[] Signature { get; set; } = Array.Empty<byte>();
         public bool isCoinbase { get; set; } = false;
         public decimal Fee { get; set; } = 0;
+
+        public Transactions()
+        {
+        }
+
         public Transactions(string from, string to, decimal amount, byte[]? publicKey = null, decimal fee = 0)
         {
             Id = _nextId++;

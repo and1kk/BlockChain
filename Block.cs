@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace BlockChainP33;
 
 public class Block
@@ -5,12 +7,14 @@ public class Block
     public int Index { get; set; }
     public List<Models.Transactions> Transactions { get; set; } = new List<Models.Transactions>();
     public string PrevHash { get; set; } = string.Empty;
+    [JsonIgnore]
     public string PreviousHash
     {
         get => PrevHash;
         set => PrevHash = value;
     }
     public DateTime TimeStamp { get; set; }
+    [JsonIgnore]
     public DateTime Timestamp
     {
         get => TimeStamp;

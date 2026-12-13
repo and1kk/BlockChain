@@ -14,6 +14,24 @@ var ticketOfficeWallet = walletService.CreateWallet("TicketOffice");
 var blockChainService = new BlockChain(4);
 var ticketOrderService = new TicketOrderService();
 
+P2pService? p2pService = null;
+Console.Write("Введіть порт свого вузла (Enter — пропустити P2P): ");
+var portInput = Console.ReadLine()?.Trim();
+if (int.TryParse(portInput, out int myPort) && myPort > 0)
+{
+    p2pService = new P2pService(blockChainService, myPort);
+    p2pService.StartListening();
+    Console.WriteLine($"[P2P] Вузол слухає порт {myPort}.");
+
+    Console.Write("Введіть порт іншого вузла (Enter — пропустити): ");
+    var otherPortInput = Console.ReadLine()?.Trim();
+    if (int.TryParse(otherPortInput, out int otherPort) && otherPort > 0)
+    {
+        p2pService.AddPeer("127.0.0.1", otherPort);
+        Console.WriteLine($"[P2P] Додано піра 127.0.0.1:{otherPort}.");
+    }
+}
+
 var wallets = new Dictionary<string, Wallet>(StringComparer.OrdinalIgnoreCase)
 {
     ["Bob"] = bobWallet,
@@ -34,7 +52,10 @@ Wallet GetOrCreateWallet(string name)
 
 while (true)
 {
-    Console.WriteLine($"\n=== Blockchain Menu (Mempool: {blockChainService.Mempool.Count} | Expired Removed: {blockChainService.Mempool.RemovedExpiredCount}) ===");
+    string p2pStatus = p2pService != null && p2pService.IsListening
+        ? $"Port: {p2pService.Port}, Peers: {p2pService.Peers.Count}"
+        : "OFF";
+    Console.WriteLine($"\n=== Blockchain Menu (Mempool: {blockChainService.Mempool.Count} | Expired Removed: {blockChainService.Mempool.RemovedExpiredCount} | P2P: {p2pStatus}) ===");
     Console.WriteLine("1. Mine Block (mine pending transactions from mempool)");
     Console.WriteLine("2. Add Transaction (custom sender, recipient, amount & fee)");
     Console.WriteLine("3. Display Blockchain");
@@ -53,6 +74,8 @@ while (true)
     Console.WriteLine("16. Демо: Каса квитків на концерт (2 замовлення + Economy Audit)");
     Console.WriteLine("17. Merkle demo: maxTransactionsPerBlock = 4, 2, 1 (дерево та довжина доказу)");
     Console.WriteLine("18. VerifyTransactionInChain(txId)");
+    Console.WriteLine("19. [P2P] Налаштувати вузол / додати піра (AddPeer) та статус");
+    Console.WriteLine("20. [P2P] Демо: 2 вузли по TCP (майнінг, розсилка, валідація, RevalidateMempool)");
     Console.WriteLine("0. Exit");
     Console.Write("Select an option: ");
 
@@ -67,7 +90,12 @@ while (true)
             string minerName = Console.ReadLine()?.Trim() ?? "";
             if (string.IsNullOrWhiteSpace(minerName)) minerName = "Alice";
             var minerWallet = GetOrCreateWallet(minerName);
-            blockChainService.MineBlock(minerWallet.Address);
+            var newBlock = blockChainService.MineBlock(minerWallet.Address);
+            if (p2pService != null && p2pService.Peers.Count > 0)
+            {
+                await p2pService.SendBroadcastAsync("Block", newBlock);
+                Console.WriteLine($"[P2P] Блок #{newBlock.Index} розіслано {p2pService.Peers.Count} пір(ам).");
+            }
             break;
         }
         case "2":
@@ -652,7 +680,96 @@ while (true)
             Console.WriteLine(found ? $"[Merkle] Транзакція {txId} є в блоці, доказ коректний." : $"[Merkle] Транзакцію {txId} не знайдено або доказ невірний.");
             break;
         }
+        case "19":
+        {
+            if (p2pService == null)
+            {
+                Console.Write("Введіть порт свого вузла (наприклад, 5001): ");
+                if (int.TryParse(Console.ReadLine()?.Trim(), out int port) && port > 0)
+                {
+                    p2pService = new P2pService(blockChainService, port);
+                    p2pService.StartListening();
+                    Console.WriteLine($"[P2P] Вузол запущено на порту {port}.");
+                }
+                else
+                {
+                    Console.WriteLine("[P2P] Невірний порт.");
+                    break;
+                }
+            }
+
+            Console.WriteLine($"[P2P] Поточний вузол: порт {p2pService.Port}, пірів: {p2pService.Peers.Count}");
+            foreach (var peer in p2pService.Peers)
+            {
+                Console.WriteLine($"  - {peer.Ip}:{peer.Port}");
+            }
+
+            Console.Write("Додати піра? Введіть IP (Enter = 127.0.0.1, 'n' = пропустити): ");
+            var peerIp = Console.ReadLine()?.Trim() ?? "";
+            if (!peerIp.Equals("n", StringComparison.OrdinalIgnoreCase))
+            {
+                if (string.IsNullOrWhiteSpace(peerIp)) peerIp = "127.0.0.1";
+                Console.Write("Введіть порт піра: ");
+                if (int.TryParse(Console.ReadLine()?.Trim(), out int peerPort) && peerPort > 0)
+                {
+                    p2pService.AddPeer(peerIp, peerPort);
+                    Console.WriteLine($"[P2P] Додано піра {peerIp}:{peerPort}.");
+                }
+            }
+            break;
+        }
+        case "20":
+        {
+            Console.WriteLine("=== [P2P Demo] Запуск двох локальних вузлів по TCP ===");
+            var nodeAChain = new BlockChain(difficulty: 3);
+            var nodeBChain = new BlockChain(difficulty: 3);
+
+            int portA = 15001;
+            int portB = 15002;
+            var nodeAP2p = new P2pService(nodeAChain, portA);
+            var nodeBP2p = new P2pService(nodeBChain, portB);
+
+            try
+            {
+                nodeAP2p.StartListening();
+                nodeBP2p.StartListening();
+                nodeAP2p.AddPeer("127.0.0.1", portB);
+                nodeBP2p.AddPeer("127.0.0.1", portA);
+
+                Console.WriteLine($"Node A (port {portA}) Genesis: {nodeAChain.Chain[0].Hash[..12]}...");
+                Console.WriteLine($"Node B (port {portB}) Genesis: {nodeBChain.Chain[0].Hash[..12]}...");
+
+                var minedBlock1 = nodeAChain.MineBlock(aliceWallet.Address);
+                Console.WriteLine($"Node A замайнив Block #{minedBlock1.Index} -> розсилаємо через SendBroadcastAsync...");
+                await nodeAP2p.SendBroadcastAsync("Block", minedBlock1);
+                await Task.Delay(300);
+
+                Console.WriteLine($"Node A Chain.Count = {nodeAChain.Chain.Count}, Node B Chain.Count = {nodeBChain.Chain.Count}");
+                Console.WriteLine($"Node B IsChainValid = {nodeBChain.IsChainValid()}");
+
+                // Додаємо транзакцію в мемпул обох вузлів (імітація поширення транзакції)
+                var tx = transactionService.CreateTransaction(aliceWallet.Address, bobWallet.Address, 25m, 1m, aliceWallet);
+                nodeAChain.AddTransactionToMempool(tx);
+                nodeBChain.AddTransactionToMempool(tx);
+                Console.WriteLine($"Перед майнінгом Block #2: Node B Mempool.Count = {nodeBChain.Mempool.Count}");
+
+                var minedBlock2 = nodeAChain.MineBlock(charlieWallet.Address);
+                await nodeAP2p.SendBroadcastAsync("Block", minedBlock2);
+                await Task.Delay(300);
+
+                Console.WriteLine($"Після отримання Block #2: Node B Chain.Count = {nodeBChain.Chain.Count}, Node B Mempool.Count = {nodeBChain.Mempool.Count}");
+                Console.WriteLine($"Node B баланс Alice = {nodeBChain.GetBalance(aliceWallet.Address)}, Bob = {nodeBChain.GetBalance(bobWallet.Address)}, Charlie = {nodeBChain.GetBalance(charlieWallet.Address)}");
+                Console.WriteLine($"Node B IsChainValid = {nodeBChain.IsChainValid()}");
+            }
+            finally
+            {
+                nodeAP2p.StopListening();
+                nodeBP2p.StopListening();
+            }
+            break;
+        }
         case "0":
+            p2pService?.StopListening();
             return;
         default:
             Console.WriteLine("Invalid option. Please try again.");
