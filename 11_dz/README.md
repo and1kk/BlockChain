@@ -11,7 +11,7 @@ public class NetworkMessage
     public JsonElement Data { get; set; }
 }
 ```
-Підтримує передачу різних типів повідомлень (`"Block"`, `"Transaction"`, `"Peers"` тощо) одним TCP-протоколом.
+Підтримує передачу різних типів повідомлень (`"Block"`, `"Transaction"`, `"PING"`, `"PONG"` тощо) одним TCP-протоколом.
 
 ### 2. [`Service/P2pService.cs`](../Service/P2pService.cs)
 - `TcpListener(IPAddress.Any, port)` — прийом вхідних з'єднань у фоновому потоці (`StartListening()` / `ListenAsync()`).
@@ -20,6 +20,8 @@ public class NetworkMessage
 - `SendBroadcastAsync<T>(type, data)` — розсилка блоків і транзакцій усім підключеним пірам.
 - `SendTransactionAsync` та `ProcessMessage(NetworkMessage)` → `HandleTransaction(JsonElement)` — прийом транзакції від іншої ноди, синхронізація лічильника ID (`Transactions.SyncNextId`), потокобезпечна валідація та додавання до мемпулу (`lock (_blockChain) { _blockChain.AddTransactionToMempool(transaction); }`) **до майнінгу блока**.
 - `HandleBlock(JsonElement)` — десеріалізація блоку, синхронізація `Transactions.SyncNextId` для всіх транзакцій блоку та потокобезпечне додавання через `lock (_blockChain) { _blockChain.TryAddBlock(block); }`.
+- `PING` / `PONG` у `ProcessMessage(NetworkMessage)` — при отриманні `"PING"` нода повертає `"PONG"` у тому самому TCP-з'єднанні (`HandlePing`).
+- `PingPeerAsync(ip, port, timeoutMs = 3000)` та `CheckPeersAsync(timeoutMs = 3000)` — надсилають `"PING"` кожній зареєстрованій ноді, вимірюють затримку в мілісекундах (`Stopwatch`) та позначають ноду як `OFFLINE`, якщо відповідь не надійшла протягом 3 секунд або підключення неможливе.
 
 ### 3. [`BlockChain.cs`](../BlockChain.cs) та [`Models/Transactions.cs`](../Models/Transactions.cs)
 - `MineBlock` та `AddBlock` повертають створений `Block` для миттєвої розсилки пірам.
@@ -35,6 +37,7 @@ public class NetworkMessage
 - Пункт **2** (`Add Transaction`) після успішної валідації та додавання в мемпул автоматично викликає `SendBroadcastAsync("Transaction", tx)`.
 - Пункт **19** — налаштування P2P-вузла, додавання пірів та перегляд статусу.
 - Пункт **20** — вбудоване демо синхронізації 2 вузлів по TCP (блоки + двостороння передача транзакцій `A → B` та `B → A` до майнінгу).
+- Пункт **21** — `Check Peers`: перевірка всіх зареєстрованих пірів через `PING` → `PONG` (статус `ONLINE` / `OFFLINE` і час відповіді в `ms`, таймаут `3000 ms`).
 
 ---
 
@@ -56,3 +59,11 @@ public class NetworkMessage
 Повний реальний лог двох консолей: [transaction_propagation_two_nodes.log](transaction_propagation_two_nodes.log).
 
 ![P2P — 2 окремі консолі з однаковими TxId](02_p2p_two_separate_processes.png)
+
+### 3. Перевірка доступності пірів (`Check Peers` — меню 21, `PING` / `PONG`)
+- Node A (порт `18001`) надсилає `PING` зареєстрованим пірам `127.0.0.1:18002` (активна Node B) та `127.0.0.1:18099` (недоступна).
+- `127.0.0.1:18002` повертає `PONG` у тому самому TCP-з'єднанні → `ONLINE | 25 ms`.
+- `127.0.0.1:18099` → `OFFLINE | 1 ms (timeout/unreachable)`.
+- Після зупинки Node B повторна перевірка `Check Peers` позначає `127.0.0.1:18002` як `OFFLINE`.
+
+![P2P Check Peers — PING/PONG](03_p2p_check_peers_ping_pong.png)

@@ -76,6 +76,7 @@ while (true)
     Console.WriteLine("18. VerifyTransactionInChain(txId)");
     Console.WriteLine("19. [P2P] Налаштувати вузол / додати піра (AddPeer) та статус");
     Console.WriteLine("20. [P2P] Демо: 2 вузли по TCP (майнінг, розсилка, валідація, RevalidateMempool)");
+    Console.WriteLine("21. [P2P] Check Peers (PING/PONG статус та затримка в ms)");
     Console.WriteLine("0. Exit");
     Console.Write("Select an option: ");
 
@@ -782,6 +783,38 @@ while (true)
             {
                 nodeAP2p.StopListening();
                 nodeBP2p.StopListening();
+            }
+            break;
+        }
+        case "21":
+        {
+            if (p2pService == null)
+            {
+                Console.WriteLine("[P2P] P2P-вузол не запущений. Налаштуйте його через пункт 19 або при старті.");
+                break;
+            }
+
+            if (p2pService.Peers.Count == 0)
+            {
+                Console.WriteLine("[P2P] Немає зареєстрованих пірів. Додайте піра через пункт 19.");
+                break;
+            }
+
+            Console.WriteLine($"=== Check Peers (PING -> PONG, timeout 3000 ms) | Вузол: {p2pService.Port} ===");
+            var results = await p2pService.CheckPeersAsync(3000);
+            foreach (var (peer, isOnline, latencyMs) in results)
+            {
+                if (isOnline)
+                {
+                    Console.ForegroundColor = ConsoleColor.Green;
+                    Console.WriteLine($"  {peer,-22} | ONLINE  | {latencyMs} ms");
+                }
+                else
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    Console.WriteLine($"  {peer,-22} | OFFLINE | {latencyMs} ms (timeout/unreachable)");
+                }
+                Console.ResetColor();
             }
             break;
         }

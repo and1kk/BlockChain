@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -109,6 +110,63 @@ public class P2pService
         }
     }
 
+    public async Task<(bool IsOnline, long LatencyMs)> PingPeerAsync(string ipAddress, int port, int timeoutMs = 3000)
+    {
+        var pingMessage = new NetworkMessage
+        {
+            Type = "PING",
+            Data = JsonSerializer.SerializeToElement(new { FromPort = Port, TimestampUtc = DateTime.UtcNow })
+        };
+
+        var jsonData = JsonSerializer.Serialize(pingMessage);
+        var bytesToSend = Encoding.UTF8.GetBytes(jsonData);
+
+        var stopwatch = Stopwatch.StartNew();
+        using var cts = new CancellationTokenSource(timeoutMs);
+
+        try
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(ipAddress, port, cts.Token);
+            using var networkStream = client.GetStream();
+
+            await networkStream.WriteAsync(bytesToSend, 0, bytesToSend.Length, cts.Token);
+            await networkStream.FlushAsync(cts.Token);
+            client.Client.Shutdown(SocketShutdown.Send);
+
+            using var reader = new StreamReader(networkStream, Encoding.UTF8, leaveOpen: true);
+            var responseJson = await reader.ReadToEndAsync(cts.Token);
+            stopwatch.Stop();
+
+            if (!string.IsNullOrWhiteSpace(responseJson))
+            {
+                var response = JsonSerializer.Deserialize<NetworkMessage>(responseJson);
+                if (response != null && string.Equals(response.Type, "PONG", StringComparison.OrdinalIgnoreCase))
+                {
+                    return (true, stopwatch.ElapsedMilliseconds);
+                }
+            }
+
+            return (false, stopwatch.ElapsedMilliseconds);
+        }
+        catch
+        {
+            stopwatch.Stop();
+            return (false, stopwatch.ElapsedMilliseconds);
+        }
+    }
+
+    public async Task<List<(string Peer, bool IsOnline, long LatencyMs)>> CheckPeersAsync(int timeoutMs = 3000)
+    {
+        var results = new List<(string Peer, bool IsOnline, long LatencyMs)>();
+        foreach (var peer in _peers)
+        {
+            var (isOnline, latencyMs) = await PingPeerAsync(peer.Ip, peer.Port, timeoutMs);
+            results.Add(($"{peer.Ip}:{peer.Port}", isOnline, latencyMs));
+        }
+        return results;
+    }
+
     private async Task ListenAsync()
     {
         while (_isListening)
@@ -116,7 +174,8 @@ public class P2pService
             try
             {
                 using var client = await _listener.AcceptTcpClientAsync();
-                using var streamReader = new StreamReader(client.GetStream(), Encoding.UTF8);
+                using var networkStream = client.GetStream();
+                using var streamReader = new StreamReader(networkStream, Encoding.UTF8, leaveOpen: true);
                 var jsonData = await streamReader.ReadToEndAsync();
 
                 if (!string.IsNullOrEmpty(jsonData))
@@ -124,7 +183,14 @@ public class P2pService
                     var message = JsonSerializer.Deserialize<NetworkMessage>(jsonData);
                     if (message != null)
                     {
-                        ProcessMessage(message);
+                        var response = ProcessMessage(message);
+                        if (response != null)
+                        {
+                            var responseJson = JsonSerializer.Serialize(response);
+                            var responseBytes = Encoding.UTF8.GetBytes(responseJson);
+                            await networkStream.WriteAsync(responseBytes, 0, responseBytes.Length);
+                            await networkStream.FlushAsync();
+                        }
                     }
                 }
             }
@@ -143,20 +209,34 @@ public class P2pService
         }
     }
 
-    private void ProcessMessage(NetworkMessage networkMessage)
+    private NetworkMessage? ProcessMessage(NetworkMessage networkMessage)
     {
         switch (networkMessage.Type)
         {
             case "Block":
                 HandleBlock(networkMessage.Data);
-                break;
+                return null;
             case "Transaction":
                 HandleTransaction(networkMessage.Data);
-                break;
+                return null;
+            case "PING":
+                return HandlePing(networkMessage.Data);
+            case "PONG":
+                Console.WriteLine("[P2P] Received PONG.");
+                return null;
             default:
                 Console.WriteLine($"[P2P] Unknown message type: {networkMessage.Type}");
-                break;
+                return null;
         }
+    }
+
+    private NetworkMessage HandlePing(JsonElement jsonElement)
+    {
+        return new NetworkMessage
+        {
+            Type = "PONG",
+            Data = JsonSerializer.SerializeToElement(new { Port, TimestampUtc = DateTime.UtcNow })
+        };
     }
 
     private void HandleTransaction(JsonElement jsonElement)
