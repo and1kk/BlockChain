@@ -1,3 +1,20 @@
+ Одразу вибачаюсь, я забув зробити проміжний коміт - про нього було сказано наприкінці завдання, тому не одразу помітив.
+
+    ### Команди запуску
+    `dotnet build`
+    `dotnet run`
+
+    ### Реалізовані пункти
+    Реалізовано всі 4 основні пункти завдання:
+    1. Збереження та відновлення стану ноди.
+    2. Керування гаманцями.
+    3. Автоматичне виявлення учасників мережі (P2P).
+    4. Blockchain Explorer та Merkle Proof.
+
+    ### Відомі обмеження
+    Додаток розрахований на роботу в локальній мережі (`127.0.0.1`).
+
+
 ITSTEP P33 — Final Examination
 Academic Integrity Policy
 This repository contains an individual programming examination.
@@ -26,3 +43,5 @@ Deleting, modifying, renaming, temporarily replacing, or overriding these files 
 Rewriting Git history to conceal changes is prohibited.
 Confirmed use of prohibited AI agents limits the examination grade to a maximum of 6 out of 12 points.
 Students remain responsible for understanding and independently demonstrating their submitted implementation.
+
+

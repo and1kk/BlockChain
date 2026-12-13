@@ -58,6 +58,24 @@ namespace Service
             var allTransactions = chain.SelectMany(b => b.Transactions).ToList();
             return HasSufficientBalance(address, amount, 0m, allTransactions, mempool);
         }
-        
+          public (decimal Confirmed, decimal Reserved, decimal Available) GetWalletBalances(
+                string address,
+                List<Models.Transactions> confirmedTransactions,
+                IReadOnlyList<Models.Transactions> pendingTransactions)
+            {
+                decimal confirmed = GetBalance(address, confirmedTransactions, null);
+                decimal reserved = 0m;
+
+                foreach (var tx in pendingTransactions)
+                {
+                    if (string.Equals(tx.From, address, StringComparison.OrdinalIgnoreCase))
+                    {
+                        reserved += tx.Amount + tx.Fee;
+                    }
+                }
+
+                decimal available = confirmed - reserved;
+                return (confirmed, reserved, available);
+            }
     }
 }

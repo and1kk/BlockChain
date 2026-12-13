@@ -7,4 +7,5 @@ obj/
 .agents/
 .aws/
 .codex/
-
+data/
+nodes_data/

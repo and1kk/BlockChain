@@ -906,6 +906,107 @@ public List<Block> SearchTransactionsBySender(string name)
         return true;
     }
 
+    public bool ValidateExternalChain(List<Block> candidateChain)
+    {
+        if (candidateChain == null || candidateChain.Count == 0)
+        {
+            return false;
+        }
+
+        var genesis = candidateChain[0];
+        if (genesis.Index != 0 || genesis.PrevHash != "0" || genesis.Hash != _hashingService.ComputeBlockHash(genesis))
+        {
+            return false;
+        }
+
+        for (int i = 1; i < candidateChain.Count; i++)
+        {
+            if (!ValidateBlock(candidateChain[i], candidateChain.Take(i).ToList()))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public bool TryLoadChain(List<Block> loadedChain)
+    {
+        if (!ValidateExternalChain(loadedChain))
+        {
+            return false;
+        }
+
+        Chain = loadedChain;
+
+        foreach (var block in Chain)
+        {
+            if (block.Transactions != null)
+            {
+                foreach (var tx in block.Transactions)
+                {
+                    Transactions.SyncNextId(tx.Id);
+                }
+            }
+        }
+
+        AdjustDifficulty();
+        return true;
+    }
+
+    public bool ReplaceChain(List<Block> candidateChain)
+    {
+        if (candidateChain == null || candidateChain.Count <= Chain.Count)
+        {
+            return false;
+        }
+
+        if (!ValidateExternalChain(candidateChain))
+        {
+            return false;
+        }
+
+        Chain = candidateChain;
+
+        foreach (var block in Chain)
+        {
+            if (block.Transactions != null)
+            {
+                foreach (var tx in block.Transactions)
+                {
+                    Transactions.SyncNextId(tx.Id);
+                }
+            }
+        }
+
+        RevalidateMempool();
+        AdjustDifficulty();
+        return true;
+    }
+
+    public (string Status, Transactions? Transaction, Block? Block, int Confirmations) SearchTransactionById(int txId)
+    {
+        for (int i = 0; i < Chain.Count; i++)
+        {
+            var block = Chain[i];
+            var tx = block.Transactions.FirstOrDefault(t => t.Id == txId);
+            if (tx != null)
+            {
+                int confirmations = Chain.Count - i;
+                return ("Confirmed", tx, block, confirmations);
+            }
+        }
+
+        Mempool.RemoveExpiredTransactions();
+        var pendingTx = Mempool.Pending.FirstOrDefault(t => t.Id == txId);
+        if (pendingTx != null)
+        {
+            return ("InMempool", pendingTx, null, 0);
+        }
+
+        return ("NotFound", null, null, 0);
+    }
+
     public Block? FindFirstInvalidBlock()
     {
         for (int i = 0; i < Chain.Count; i++)

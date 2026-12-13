@@ -15,21 +15,12 @@ var blockChainService = new BlockChain(4);
 var ticketOrderService = new TicketOrderService();
 
 P2pService? p2pService = null;
+int myPort = 0;
 Console.Write("Введіть порт свого вузла (Enter — пропустити P2P): ");
 var portInput = Console.ReadLine()?.Trim();
-if (int.TryParse(portInput, out int myPort) && myPort > 0)
+if (int.TryParse(portInput, out int parsedPort) && parsedPort > 0)
 {
-    p2pService = new P2pService(blockChainService, myPort);
-    p2pService.StartListening();
-    Console.WriteLine($"[P2P] Вузол слухає порт {myPort}.");
-
-    Console.Write("Введіть порт іншого вузла (Enter — пропустити): ");
-    var otherPortInput = Console.ReadLine()?.Trim();
-    if (int.TryParse(otherPortInput, out int otherPort) && otherPort > 0)
-    {
-        p2pService.AddPeer("127.0.0.1", otherPort);
-        Console.WriteLine($"[P2P] Додано піра 127.0.0.1:{otherPort}.");
-    }
+    myPort = parsedPort;
 }
 
 var wallets = new Dictionary<string, Wallet>(StringComparer.OrdinalIgnoreCase)
@@ -40,12 +31,111 @@ var wallets = new Dictionary<string, Wallet>(StringComparer.OrdinalIgnoreCase)
     ["TicketOffice"] = ticketOfficeWallet
 };
 
+Wallet activeWallet = bobWallet;
+
+string nodeFolder = myPort > 0 ? $"node_{myPort}" : "node_default";
+var storage = new NodeStorageService(Path.Combine("data", nodeFolder));
+
+var loadedChain = storage.LoadChain();
+if (loadedChain != null)
+{
+    if (blockChainService.TryLoadChain(loadedChain))
+    {
+        Console.WriteLine($"[Storage] Відновлено блокчейн ({blockChainService.Chain.Count} блоків).");
+    }
+    else
+    {
+        Console.WriteLine("[Storage] Збережений блокчейн невалідний! Використовується чистий стан.");
+    }
+}
+
+var loadedMempool = storage.LoadMempool();
+if (loadedMempool != null)
+{
+    int restored = 0;
+    foreach (var tx in loadedMempool)
+    {
+        Transactions.SyncNextId(tx.Id);
+        var (ok, _) = blockChainService.AddTransactionToMempool(tx);
+        if (ok)
+        {
+            restored++;
+        }
+    }
+    Console.WriteLine($"[Storage] Відновлено транзакцій у Mempool: {restored}/{loadedMempool.Count}.");
+}
+
+var loadedWallets = storage.LoadWallets();
+if (loadedWallets != null && loadedWallets.Wallets.Count > 0)
+{
+    wallets.Clear();
+    foreach (var w in loadedWallets.Wallets)
+    {
+        wallets[w.Name] = new Wallet(w.Address, w.Name, w.PrivateKey, w.PublicKey);
+    }
+
+    var foundActive = wallets.Values.FirstOrDefault(w =>
+        string.Equals(w.Address, loadedWallets.ActiveWalletAddress, StringComparison.OrdinalIgnoreCase));
+    activeWallet = foundActive ?? wallets.Values.First();
+    Console.WriteLine($"[Storage] Відновлено гаманців: {wallets.Count}. Активний: {activeWallet.Name}");
+}
+
+void SaveAllState()
+{
+    lock (blockChainService)
+    {
+        storage.SaveChain(blockChainService.Chain);
+        storage.SaveMempool(blockChainService.Mempool.Pending);
+    }
+    storage.SaveWallets(wallets.Values.ToList(), activeWallet.Address);
+    if (p2pService != null)
+    {
+        storage.SavePeers(p2pService.Peers);
+    }
+}
+
+if (myPort > 0)
+{
+    p2pService = new P2pService(blockChainService, myPort);
+    p2pService.StartListening();
+    Console.WriteLine($"[P2P] Вузол слухає порт {myPort}.");
+
+    var loadedPeers = storage.LoadPeers();
+    if (loadedPeers != null)
+    {
+        foreach (var peer in loadedPeers)
+        {
+            p2pService.AddPeer(peer.Ip, peer.Port);
+        }
+        Console.WriteLine($"[Storage] Відновлено пірів: {p2pService.Peers.Count}.");
+    }
+
+    p2pService.OnStateChanged += SaveAllState;
+
+    Console.Write("Введіть IP seed-вузла (Enter = 127.0.0.1, 'n' — пропустити): ");
+    var seedIp = Console.ReadLine()?.Trim() ?? "";
+    if (!seedIp.Equals("n", StringComparison.OrdinalIgnoreCase))
+    {
+        if (string.IsNullOrWhiteSpace(seedIp)) seedIp = "127.0.0.1";
+        Console.Write("Введіть порт seed-вузла (Enter — пропустити): ");
+        var otherPortInput = Console.ReadLine()?.Trim();
+        if (int.TryParse(otherPortInput, out int otherPort) && otherPort > 0)
+        {
+            await p2pService.ConnectToSeedNodeAsync(seedIp, otherPort);
+            Console.WriteLine($"[P2P] Підключено до seed-ноди {seedIp}:{otherPort}. Пірів: {p2pService.Peers.Count}");
+        }
+    }
+}
+
+SaveAllState();
+
 Wallet GetOrCreateWallet(string name)
 {
     if (!wallets.TryGetValue(name, out var wallet))
     {
         wallet = walletService.CreateWallet(name);
         wallets[name] = wallet;
+        SaveAllState();
     }
     return wallet;
 }
@@ -77,6 +167,8 @@ while (true)
     Console.WriteLine("19. [P2P] Налаштувати вузол / додати піра (AddPeer) та статус");
     Console.WriteLine("20. [P2P] Демо: 2 вузли по TCP (майнінг, розсилка, валідація, RevalidateMempool)");
     Console.WriteLine("21. [P2P] Check Peers (PING/PONG статус та затримка в ms)");
+    Console.WriteLine("22. Wallets (create / select active)");
+    Console.WriteLine("23. Explorer & Merkle Proof (local search / remote P2P proof)");
     Console.WriteLine("0. Exit");
     Console.Write("Select an option: ");
 
@@ -87,66 +179,68 @@ while (true)
     {
         case "1":
         {
-            Console.Write("Miner wallet name (Enter = Alice): ");
-            string minerName = Console.ReadLine()?.Trim() ?? "";
-            if (string.IsNullOrWhiteSpace(minerName)) minerName = "Alice";
-            var minerWallet = GetOrCreateWallet(minerName);
-            var newBlock = blockChainService.MineBlock(minerWallet.Address);
+            Console.WriteLine($"Mining to active wallet: {activeWallet.Name}");
+            var newBlock = blockChainService.MineBlock(activeWallet.Address);
+            SaveAllState();
             if (p2pService != null && p2pService.Peers.Count > 0)
             {
                 await p2pService.SendBroadcastAsync("Block", newBlock);
-                Console.WriteLine($"[P2P] Блок #{newBlock.Index} розіслано {p2pService.Peers.Count} пір(ам).");
+                Console.WriteLine($"Block #{newBlock.Index} sent to {p2pService.Peers.Count} peer(s).");
             }
             break;
         }
         case "2":
         {
-            Console.Write("Sender (Enter = Alice): ");
-            string fromName = Console.ReadLine()?.Trim() ?? "";
-            if (string.IsNullOrWhiteSpace(fromName)) fromName = "Alice";
+            Console.WriteLine($"From: {activeWallet.Name} ({activeWallet.Address})");
+            Console.Write("To (address or wallet name): ");
+            string recipientInput = Console.ReadLine()?.Trim() ?? "";
+            string toAddress = wallets.TryGetValue(recipientInput, out var knownWallet)
+                ? knownWallet.Address
+                : recipientInput;
 
-            Console.Write("Recipient (Enter = Bob): ");
-            string toName = Console.ReadLine()?.Trim() ?? "";
-            if (string.IsNullOrWhiteSpace(toName)) toName = "Bob";
+            if (!WalletService.IsValidAddress(toAddress))
+            {
+                Console.WriteLine("Invalid recipient address.");
+                break;
+            }
 
-            Console.Write("Amount (Enter = 10): ");
-            string amountRaw = Console.ReadLine()?.Trim() ?? "";
-            decimal amount = decimal.TryParse(amountRaw, out decimal parsedAmt) ? parsedAmt : 10m;
+            Console.Write("Amount: ");
+            if (!decimal.TryParse(Console.ReadLine()?.Trim(), out decimal amount) || amount <= 0)
+            {
+                Console.WriteLine("Invalid amount.");
+                break;
+            }
 
             Console.Write("Fee (Enter = 1): ");
             string feeRaw = Console.ReadLine()?.Trim() ?? "";
-            decimal fee = decimal.TryParse(feeRaw, out decimal parsedFee) ? parsedFee : 1m;
-
-            var fromWallet = GetOrCreateWallet(fromName);
-            var toWallet = GetOrCreateWallet(toName);
+            decimal fee = string.IsNullOrWhiteSpace(feeRaw) ? 1m : (decimal.TryParse(feeRaw, out decimal parsedFee) ? parsedFee : -1m);
+            if (fee < 0)
+            {
+                Console.WriteLine("Invalid fee.");
+                break;
+            }
 
             try
             {
-                var tx = transactionService.CreateTransaction(fromWallet.Address, toWallet.Address, amount, fee, fromWallet);
+                var tx = transactionService.CreateTransaction(activeWallet.Address, toAddress, amount, fee, activeWallet);
                 var (ok, err) = blockChainService.AddTransactionToMempool(tx);
                 if (ok)
                 {
-                    Console.ForegroundColor = ConsoleColor.Green;
-                    Console.WriteLine($"[Mempool] Transaction #{tx.Id} ({fromName} -> {toName}, amount: {amount}, fee: {fee}) added! Pending: {blockChainService.Mempool.Count}");
-                    Console.ResetColor();
+                    SaveAllState();
+                    Console.WriteLine($"Tx #{tx.Id} added to mempool.");
                     if (p2pService != null && p2pService.Peers.Count > 0)
                     {
                         await p2pService.SendBroadcastAsync("Transaction", tx);
-                        Console.WriteLine($"[P2P] Transaction TxId={tx.Id} broadcast to {p2pService.Peers.Count} peer(s).");
                     }
                 }
                 else
                 {
-                    Console.ForegroundColor = ConsoleColor.Red;
-                    Console.WriteLine($"[Mempool] Rejected: {err}");
-                    Console.ResetColor();
+                    Console.WriteLine($"Rejected: {err}");
                 }
             }
             catch (Exception ex)
             {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine($"[Error] {ex.Message}");
-                Console.ResetColor();
+                Console.WriteLine($"Error: {ex.Message}");
             }
             break;
         }
@@ -163,12 +257,18 @@ while (true)
             break;
         }
         case "6":
-            Console.WriteLine("Wallet Balances:");
-            Console.WriteLine($"Bob:          {blockChainService.GetBalance(bobWallet.Address):F2}");
-            Console.WriteLine($"Alice:        {blockChainService.GetBalance(aliceWallet.Address):F2}");
-            Console.WriteLine($"Charlie:      {blockChainService.GetBalance(charlieWallet.Address):F2}");
-            Console.WriteLine($"TicketOffice: {blockChainService.GetBalance(ticketOfficeWallet.Address):F2}");
+        {
+            blockChainService.Mempool.RemoveExpiredTransactions();
+            var allConfirmed = blockChainService.Chain.SelectMany(b => b.Transactions).ToList();
+            var pending = blockChainService.Mempool.Pending;
+            foreach (var w in wallets.Values)
+            {
+                var (confirmed, reserved, available) = balanceService.GetWalletBalances(w.Address, allConfirmed, pending);
+                string mark = string.Equals(w.Address, activeWallet.Address, StringComparison.OrdinalIgnoreCase) ? " *" : "";
+                Console.WriteLine($"{w.Name}{mark} ({w.Address}) -> Confirmed: {confirmed:F2}, Reserved: {reserved:F2}, Available: {available:F2}");
+            }
             break;
+        }
         case "7":
         {
             Console.WriteLine("=== Додаємо 7 транзакцій від Alice у мемпул (по 10 монет з різними комісіями Fee) ===");
@@ -182,6 +282,7 @@ while (true)
                 var (ok, err) = blockChainService.AddTransactionToMempool(tx);
                 if (ok)
                 {
+                    SaveAllState();
                     Console.ForegroundColor = ConsoleColor.Green;
                     Console.WriteLine($"  [{i}/7] OK: #{tx.Id} Alice -> {toWallet.Name} (сума: 10, комісія: {fee})");
                     Console.ResetColor();
@@ -257,6 +358,7 @@ while (true)
                 var (ok, err) = blockChainService.AddTransactionToMempool(tx);
                 if (ok)
                 {
+                    SaveAllState();
                     Console.ForegroundColor = ConsoleColor.Green;
                     Console.WriteLine($"  [{i + 1}/7] OK: #{tx.Id} Alice -> {toWallet.Name} (сума: 10, комісія: {demoFees[i]})");
                     Console.ResetColor();
@@ -694,6 +796,8 @@ while (true)
                 if (int.TryParse(Console.ReadLine()?.Trim(), out int port) && port > 0)
                 {
                     p2pService = new P2pService(blockChainService, port);
+                    storage = new NodeStorageService(Path.Combine("data", $"node_{port}"));
+                    p2pService.OnStateChanged += SaveAllState;
                     p2pService.StartListening();
                     Console.WriteLine($"[P2P] Вузол запущено на порту {port}.");
                 }
@@ -718,8 +822,9 @@ while (true)
                 Console.Write("Введіть порт піра: ");
                 if (int.TryParse(Console.ReadLine()?.Trim(), out int peerPort) && peerPort > 0)
                 {
-                    p2pService.AddPeer(peerIp, peerPort);
-                    Console.WriteLine($"[P2P] Додано піра {peerIp}:{peerPort}.");
+                    await p2pService.ConnectToSeedNodeAsync(peerIp, peerPort);
+                    SaveAllState();
+                    Console.WriteLine($"[P2P] Підключено до {peerIp}:{peerPort}. Пірів: {p2pService.Peers.Count}");
                 }
             }
             break;
@@ -818,7 +923,167 @@ while (true)
             }
             break;
         }
+        case "22":
+        {
+            Console.WriteLine("1. Create wallet");
+            Console.WriteLine("2. Select active wallet");
+            Console.Write("Choice: ");
+            var wChoice = Console.ReadLine()?.Trim();
+
+            if (wChoice == "1")
+            {
+                Console.Write("Name: ");
+                var newName = Console.ReadLine()?.Trim() ?? "";
+                if (!string.IsNullOrWhiteSpace(newName) && !wallets.ContainsKey(newName))
+                {
+                    var created = walletService.CreateWallet(newName);
+                    wallets[newName] = created;
+                    SaveAllState();
+                    Console.WriteLine($"Created: {created.Name} ({created.Address})");
+                }
+                else
+                {
+                    Console.WriteLine("Invalid or duplicate name.");
+                }
+            }
+            else if (wChoice == "2")
+            {
+                var list = wallets.Values.ToList();
+                for (int i = 0; i < list.Count; i++)
+                {
+                    string mark = string.Equals(list[i].Address, activeWallet.Address, StringComparison.OrdinalIgnoreCase) ? " *" : "";
+                    Console.WriteLine($"{i + 1}. {list[i].Name}{mark}");
+                }
+                Console.Write("Number: ");
+                if (int.TryParse(Console.ReadLine()?.Trim(), out int idx) && idx >= 1 && idx <= list.Count)
+                {
+                    activeWallet = list[idx - 1];
+                    SaveAllState();
+                    Console.WriteLine($"Active: {activeWallet.Name}");
+                }
+            }
+            break;
+        }
+        case "23":
+        {
+            Console.WriteLine("1. Search transaction by ID (local)");
+            Console.WriteLine("2. Request & verify Merkle Proof from peer (P2P)");
+            Console.Write("Choice: ");
+            var eChoice = Console.ReadLine()?.Trim();
+
+            if (eChoice == "1")
+            {
+                Console.Write("TxId: ");
+                if (!int.TryParse(Console.ReadLine()?.Trim(), out int txId))
+                {
+                    Console.WriteLine("Invalid TxId.");
+                    break;
+                }
+
+                var (status, tx, block, confirmations) = blockChainService.SearchTransactionById(txId);
+                if (status == "NotFound" || tx == null)
+                {
+                    Console.WriteLine($"Transaction #{txId}: Not Found.");
+                }
+                else if (status == "InMempool")
+                {
+                    Console.WriteLine($"Transaction #{tx.Id} | Status: Pending (Mempool) | Confirmations: 0");
+                    Console.WriteLine($"  From: {tx.From} -> To: {tx.To} | Amount: {tx.Amount} | Fee: {tx.Fee}");
+                }
+                else if (block != null)
+                {
+                    Console.WriteLine($"Transaction #{tx.Id} | Status: Confirmed | Block: #{block.Index} | Confirmations: {confirmations}");
+                    Console.WriteLine($"  From: {tx.From} -> To: {tx.To} | Amount: {tx.Amount} | Fee: {tx.Fee}");
+
+                    var merkleService = new MerkleService();
+                    int txIndex = block.Transactions.FindIndex(t => t.Id == tx.Id);
+                    var proof = merkleService.BuildProof(block.Transactions, txIndex);
+                    string txHash = merkleService.HashTransaction(tx);
+                    bool valid = merkleService.VerifyProof(txHash, proof, block.MerkleRoot);
+                    Console.WriteLine($"  Merkle Root: {block.MerkleRoot}");
+                    Console.WriteLine($"  Proof steps ({proof.Count}):");
+                    for (int i = 0; i < proof.Count; i++)
+                    {
+                        string side = proof[i].IsLeft ? "LEFT" : "RIGHT";
+                        Console.WriteLine($"    [{i}] {side}: {proof[i].Hash}");
+                    }
+                    Console.WriteLine($"  Local Proof Valid: {valid}");
+                }
+            }
+            else if (eChoice == "2")
+            {
+                if (p2pService == null)
+                {
+                    Console.WriteLine("P2P is not running.");
+                    break;
+                }
+
+                Console.Write("TxId: ");
+                if (!int.TryParse(Console.ReadLine()?.Trim(), out int txId))
+                {
+                    Console.WriteLine("Invalid TxId.");
+                    break;
+                }
+
+                Console.Write("Peer IP (Enter = 127.0.0.1): ");
+                var peerIp = Console.ReadLine()?.Trim() ?? "";
+                if (string.IsNullOrWhiteSpace(peerIp)) peerIp = "127.0.0.1";
+
+                Console.Write("Peer Port: ");
+                if (!int.TryParse(Console.ReadLine()?.Trim(), out int peerPort) || peerPort <= 0)
+                {
+                    Console.WriteLine("Invalid port.");
+                    break;
+                }
+
+                var proofResp = await p2pService.RequestMerkleProofAsync(txId, peerIp, peerPort);
+                if (proofResp == null)
+                {
+                    Console.WriteLine("No response from peer.");
+                    break;
+                }
+
+                if (proofResp.Status == "NotFound")
+                {
+                    Console.WriteLine($"Peer reported: Transaction #{txId} not found.");
+                    break;
+                }
+
+                if (proofResp.Status == "InMempool")
+                {
+                    Console.WriteLine($"Peer reported: Transaction #{txId} is in Mempool (not yet in a block, no Merkle Proof).");
+                    break;
+                }
+
+                if (proofResp.Transaction == null || proofResp.Proof == null || proofResp.BlockIndex == null)
+                {
+                    Console.WriteLine("Incomplete proof response.");
+                    break;
+                }
+
+                var localBlock = blockChainService.Chain.FirstOrDefault(b => b.Index == proofResp.BlockIndex.Value);
+                if (localBlock == null)
+                {
+                    Console.WriteLine($"Block #{proofResp.BlockIndex.Value} is missing in local blockchain. Cannot verify Merkle Proof.");
+                    break;
+                }
+
+                if (!string.IsNullOrEmpty(proofResp.BlockHash) && localBlock.Hash != proofResp.BlockHash)
+                {
+                    Console.WriteLine($"Block #{proofResp.BlockIndex.Value} hash mismatch with local chain. Cannot trust Merkle Proof.");
+                    break;
+                }
+
+                var merkleService = new MerkleService();
+                string txHash = merkleService.HashTransaction(proofResp.Transaction);
+                bool isValid = merkleService.VerifyProof(txHash, proofResp.Proof, localBlock.MerkleRoot);
+                Console.WriteLine($"Received Merkle Proof for Tx #{proofResp.Transaction.Id} in Block #{proofResp.BlockIndex.Value} ({proofResp.Proof.Count} steps).");
+                Console.WriteLine($"Independent Verification against local MerkleRoot: {(isValid ? "VALID" : "INVALID")}");
+            }
+            break;
+        }
         case "0":
+            SaveAllState();
             p2pService?.StopListening();
             return;
         default:
@@ -1717,6 +1982,7 @@ while (running)
                 var (ok, err) = blockChainService.AddTransactionToMempool(tx);
                 if (ok)
                 {
+                    SaveAllState();
                     Console.ForegroundColor = ConsoleColor.Green;
                     Console.WriteLine($"[Mempool] Транзакцію #{tx.Id} ({fromName} -> {toName}, {amount}) додано! У мемпулі зараз: {blockChainService.Mempool.Count}");
                     Console.ResetColor();
@@ -1752,6 +2018,165 @@ while (running)
             blockChainService.MineBlock(minerWallet.Address);
             Console.WriteLine($"[Mempool] Залишилось транзакцій у мемпулі: {blockChainService.Mempool.Count}");
             Console.WriteLine($"[Баланс] {minerWallet.Name}: {blockChainService.GetBalance(minerWallet.Address):F2}");
+            break;
+        }
+        case "22":
+        {
+            Console.WriteLine("1. Create wallet");
+            Console.WriteLine("2. Select active wallet");
+            Console.Write("Choice: ");
+            var wChoice = Console.ReadLine()?.Trim();
+
+            if (wChoice == "1")
+            {
+                Console.Write("Name: ");
+                var newName = Console.ReadLine()?.Trim() ?? "";
+                if (!string.IsNullOrWhiteSpace(newName) && !wallets.ContainsKey(newName))
+                {
+                    var created = walletService.CreateWallet(newName);
+                    wallets[newName] = created;
+                    SaveAllState();
+                    Console.WriteLine($"Created: {created.Name} ({created.Address})");
+                }
+                else
+                {
+                    Console.WriteLine("Invalid or duplicate name.");
+                }
+            }
+            else if (wChoice == "2")
+            {
+                var list = wallets.Values.ToList();
+                for (int i = 0; i < list.Count; i++)
+                {
+                    string mark = string.Equals(list[i].Address, activeWallet.Address, StringComparison.OrdinalIgnoreCase) ? " *" : "";
+                    Console.WriteLine($"{i + 1}. {list[i].Name}{mark}");
+                }
+                Console.Write("Number: ");
+                if (int.TryParse(Console.ReadLine()?.Trim(), out int idx) && idx >= 1 && idx <= list.Count)
+                {
+                    activeWallet = list[idx - 1];
+                    SaveAllState();
+                    Console.WriteLine($"Active: {activeWallet.Name}");
+                }
+            }
+            break;
+        }
+        case "23":
+        {
+            Console.WriteLine("1. Search transaction by ID (local)");
+            Console.WriteLine("2. Request & verify Merkle Proof from peer (P2P)");
+            Console.Write("Choice: ");
+            var eChoice = Console.ReadLine()?.Trim();
+
+            if (eChoice == "1")
+            {
+                Console.Write("TxId: ");
+                if (!int.TryParse(Console.ReadLine()?.Trim(), out int txId))
+                {
+                    Console.WriteLine("Invalid TxId.");
+                    break;
+                }
+
+                var (status, tx, block, confirmations) = blockChainService.SearchTransactionById(txId);
+                if (status == "NotFound" || tx == null)
+                {
+                    Console.WriteLine($"Transaction #{txId}: Not Found.");
+                }
+                else if (status == "InMempool")
+                {
+                    Console.WriteLine($"Transaction #{tx.Id} | Status: Pending (Mempool) | Confirmations: 0");
+                    Console.WriteLine($"  From: {tx.From} -> To: {tx.To} | Amount: {tx.Amount} | Fee: {tx.Fee}");
+                }
+                else if (block != null)
+                {
+                    Console.WriteLine($"Transaction #{tx.Id} | Status: Confirmed | Block: #{block.Index} | Confirmations: {confirmations}");
+                    Console.WriteLine($"  From: {tx.From} -> To: {tx.To} | Amount: {tx.Amount} | Fee: {tx.Fee}");
+
+                    var merkleService = new MerkleService();
+                    int txIndex = block.Transactions.FindIndex(t => t.Id == tx.Id);
+                    var proof = merkleService.BuildProof(block.Transactions, txIndex);
+                    string txHash = merkleService.HashTransaction(tx);
+                    bool valid = merkleService.VerifyProof(txHash, proof, block.MerkleRoot);
+                    Console.WriteLine($"  Merkle Root: {block.MerkleRoot}");
+                    Console.WriteLine($"  Proof steps ({proof.Count}):");
+                    for (int i = 0; i < proof.Count; i++)
+                    {
+                        string side = proof[i].IsLeft ? "LEFT" : "RIGHT";
+                        Console.WriteLine($"    [{i}] {side}: {proof[i].Hash}");
+                    }
+                    Console.WriteLine($"  Local Proof Valid: {valid}");
+                }
+            }
+            else if (eChoice == "2")
+            {
+                if (p2pService == null)
+                {
+                    Console.WriteLine("P2P is not running.");
+                    break;
+                }
+
+                Console.Write("TxId: ");
+                if (!int.TryParse(Console.ReadLine()?.Trim(), out int txId))
+                {
+                    Console.WriteLine("Invalid TxId.");
+                    break;
+                }
+
+                Console.Write("Peer IP (Enter = 127.0.0.1): ");
+                var peerIp = Console.ReadLine()?.Trim() ?? "";
+                if (string.IsNullOrWhiteSpace(peerIp)) peerIp = "127.0.0.1";
+
+                Console.Write("Peer Port: ");
+                if (!int.TryParse(Console.ReadLine()?.Trim(), out int peerPort) || peerPort <= 0)
+                {
+                    Console.WriteLine("Invalid port.");
+                    break;
+                }
+
+                var proofResp = await p2pService.RequestMerkleProofAsync(txId, peerIp, peerPort);
+                if (proofResp == null)
+                {
+                    Console.WriteLine("No response from peer.");
+                    break;
+                }
+
+                if (proofResp.Status == "NotFound")
+                {
+                    Console.WriteLine($"Peer reported: Transaction #{txId} not found.");
+                    break;
+                }
+
+                if (proofResp.Status == "InMempool")
+                {
+                    Console.WriteLine($"Peer reported: Transaction #{txId} is in Mempool (not yet in a block, no Merkle Proof).");
+                    break;
+                }
+
+                if (proofResp.Transaction == null || proofResp.Proof == null || proofResp.BlockIndex == null)
+                {
+                    Console.WriteLine("Incomplete proof response.");
+                    break;
+                }
+
+                var localBlock = blockChainService.Chain.FirstOrDefault(b => b.Index == proofResp.BlockIndex.Value);
+                if (localBlock == null)
+                {
+                    Console.WriteLine($"Block #{proofResp.BlockIndex.Value} is missing in local blockchain. Cannot verify Merkle Proof.");
+                    break;
+                }
+
+                if (!string.IsNullOrEmpty(proofResp.BlockHash) && localBlock.Hash != proofResp.BlockHash)
+                {
+                    Console.WriteLine($"Block #{proofResp.BlockIndex.Value} hash mismatch with local chain. Cannot trust Merkle Proof.");
+                    break;
+                }
+
+                var merkleService = new MerkleService();
+                string txHash = merkleService.HashTransaction(proofResp.Transaction);
+                bool isValid = merkleService.VerifyProof(txHash, proofResp.Proof, localBlock.MerkleRoot);
+                Console.WriteLine($"Received Merkle Proof for Tx #{proofResp.Transaction.Id} in Block #{proofResp.BlockIndex.Value} ({proofResp.Proof.Count} steps).");
+                Console.WriteLine($"Independent Verification against local MerkleRoot: {(isValid ? "VALID" : "INVALID")}");
+            }
             break;
         }
         case "0":
