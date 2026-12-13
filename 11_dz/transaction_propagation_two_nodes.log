@@ -1,0 +1,27 @@
+=== NODE A (port 17001, peer 127.0.0.1:17002) ===
+Введіть порт свого вузла (Enter — пропустити P2P): [P2P] Вузол слухає порт 17001.
+Введіть порт іншого вузла (Enter — пропустити): [P2P] Додано піра 127.0.0.1:17002.
+Miner wallet name (Enter = Alice): Mempool is empty. Mining block with coinbase reward only...
+[P2P] Блок #1 розіслано 1 пір(ам).
+Sender (Enter = Alice): Recipient (Enter = Bob): Amount (Enter = 10): Fee (Enter = 1): [Mempool] Transaction #2 (Alice -> Bob, amount: 15, fee: 1) added! Pending: 1
+[P2P] Transaction TxId=2 broadcast to 1 peer(s).
+=== Mempool (очікує: 1 | TTL: 60 с | видалено прострочених: 0) ===
+  [ID: 2] 25bbc0518dad5382d3f290781a90e51367c67966 -> bf987aa67ba25d69f9a6efbea46cf488790b1a2a | Сума: 15.00 | Комісія (Fee): 1.00 | Очікування: 1.2 с (залишилось 58.8 с)
+[P2P] Received and added Block #2 (Hash: 000033658388...)
+[P2P] Received Transaction TxId=4; added to mempool (Count: 1).
+=== Mempool (очікує: 1 | TTL: 60 с | видалено прострочених: 0) ===
+  [ID: 4] 6b21a016ee60a64ce986848ecb309d756af883d5 -> 73997d08c853d220d7922d893d9cce5825b803f1 | Сума: 20.00 | Комісія (Fee): 1.00 | Очікування: 1.8 с (залишилось 58.2 с)
+
+=== NODE B (port 17002, peer 127.0.0.1:17001) ===
+Введіть порт свого вузла (Enter — пропустити P2P): [P2P] Вузол слухає порт 17002.
+Введіть порт іншого вузла (Enter — пропустити): [P2P] Додано піра 127.0.0.1:17001.
+[P2P] Received and added Block #1 (Hash: 0000198DA118...)
+[P2P] Received Transaction TxId=2; added to mempool (Count: 1).
+=== Mempool (очікує: 1 | TTL: 60 с | видалено прострочених: 0) ===
+  [ID: 2] 25bbc0518dad5382d3f290781a90e51367c67966 -> bf987aa67ba25d69f9a6efbea46cf488790b1a2a | Сума: 15.00 | Комісія (Fee): 1.00 | Очікування: 1.8 с (залишилось 58.2 с)
+Miner wallet name (Enter = Alice): [GPU Multi-Stream] Пристрій: NVIDIA GeForce RTX 3050 Laptop GPU (Cuda) | Потоків/Стрімів: 4
+[P2P] Блок #2 розіслано 1 пір(ам).
+Sender (Enter = Alice): Recipient (Enter = Bob): Amount (Enter = 10): Fee (Enter = 1): [Mempool] Transaction #4 (Bob -> Charlie, amount: 20, fee: 1) added! Pending: 1
+[P2P] Transaction TxId=4 broadcast to 1 peer(s).
+=== Mempool (очікує: 1 | TTL: 60 с | видалено прострочених: 0) ===
+  [ID: 4] 6b21a016ee60a64ce986848ecb309d756af883d5 -> 73997d08c853d220d7922d893d9cce5825b803f1 | Сума: 20.00 | Комісія (Fee): 1.00 | Очікування: 1.2 с (залишилось 58.8 с)

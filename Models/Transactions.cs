@@ -32,6 +32,14 @@ namespace Models
             isCoinbase = false;
             Fee = fee;
         }
+        public static void SyncNextId(int observedId)
+        {
+            if (observedId >= _nextId)
+            {
+                _nextId = observedId + 1;
+            }
+        }
+
         public static Transactions CreateCoinbaseTransaction(string minerAddress, decimal amount)
         {
             var tx = new Transactions("Coinbase", minerAddress, amount);

@@ -72,6 +72,11 @@ public class P2pService
         await SendMessageAsync("Block", block, ipAddress, port);
     }
 
+    public async Task SendTransactionAsync(Transactions transaction, string ipAddress, int port)
+    {
+        await SendMessageAsync("Transaction", transaction, ipAddress, port);
+    }
+
     public async Task SendMessageAsync<T>(string type, T data, string ipAddress, int port)
     {
         var message = new NetworkMessage
@@ -145,9 +150,43 @@ public class P2pService
             case "Block":
                 HandleBlock(networkMessage.Data);
                 break;
+            case "Transaction":
+                HandleTransaction(networkMessage.Data);
+                break;
             default:
                 Console.WriteLine($"[P2P] Unknown message type: {networkMessage.Type}");
                 break;
+        }
+    }
+
+    private void HandleTransaction(JsonElement jsonElement)
+    {
+        var transaction = jsonElement.Deserialize<Transactions>();
+        if (transaction == null)
+        {
+            return;
+        }
+
+        Transactions.SyncNextId(transaction.Id);
+
+        (bool isValid, string errorMessage) result;
+        lock (_blockChain)
+        {
+            result = _blockChain.AddTransactionToMempool(transaction);
+        }
+
+        if (result.isValid)
+        {
+            Console.WriteLine($"\n[P2P] Received Transaction TxId={transaction.Id}; added to mempool (Count: {_blockChain.Mempool.Count}).");
+        }
+        else if (result.errorMessage.Contains("already", StringComparison.OrdinalIgnoreCase) ||
+                 result.errorMessage.Contains("вже", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.WriteLine($"\n[P2P] Received duplicate Transaction TxId={transaction.Id}; mempool already contains it.");
+        }
+        else
+        {
+            Console.WriteLine($"\n[P2P] Rejected Transaction TxId={transaction.Id}: {result.errorMessage}");
         }
     }
 
@@ -157,6 +196,14 @@ public class P2pService
         if (block == null)
         {
             return;
+        }
+
+        if (block.Transactions != null)
+        {
+            foreach (var tx in block.Transactions)
+            {
+                Transactions.SyncNextId(tx.Id);
+            }
         }
 
         bool added;

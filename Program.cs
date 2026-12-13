@@ -128,6 +128,11 @@ while (true)
                     Console.ForegroundColor = ConsoleColor.Green;
                     Console.WriteLine($"[Mempool] Transaction #{tx.Id} ({fromName} -> {toName}, amount: {amount}, fee: {fee}) added! Pending: {blockChainService.Mempool.Count}");
                     Console.ResetColor();
+                    if (p2pService != null && p2pService.Peers.Count > 0)
+                    {
+                        await p2pService.SendBroadcastAsync("Transaction", tx);
+                        Console.WriteLine($"[P2P] Transaction TxId={tx.Id} broadcast to {p2pService.Peers.Count} peer(s).");
+                    }
                 }
                 else
                 {
@@ -747,11 +752,14 @@ while (true)
                 Console.WriteLine($"Node A Chain.Count = {nodeAChain.Chain.Count}, Node B Chain.Count = {nodeBChain.Chain.Count}");
                 Console.WriteLine($"Node B IsChainValid = {nodeBChain.IsChainValid()}");
 
-                // Додаємо транзакцію в мемпул обох вузлів (імітація поширення транзакції)
-                var tx = transactionService.CreateTransaction(aliceWallet.Address, bobWallet.Address, 25m, 1m, aliceWallet);
-                nodeAChain.AddTransactionToMempool(tx);
-                nodeBChain.AddTransactionToMempool(tx);
-                Console.WriteLine($"Перед майнінгом Block #2: Node B Mempool.Count = {nodeBChain.Mempool.Count}");
+                // Перевіряємо автоматичне поширення транзакції A -> B до майнінгу.
+                var txA = transactionService.CreateTransaction(aliceWallet.Address, bobWallet.Address, 25m, 1m, aliceWallet);
+                var txAResult = nodeAChain.AddTransactionToMempool(txA);
+                Console.WriteLine($"Node A: Transaction TxId={txA.Id} added to mempool: {txAResult.isValid}");
+                await nodeAP2p.SendBroadcastAsync("Transaction", txA);
+                await Task.Delay(300);
+                bool txAOnB = nodeBChain.Mempool.Pending.Any(t => t.Id == txA.Id);
+                Console.WriteLine($"Node B: Transaction TxId={txA.Id} in mempool before mining: {txAOnB} (Count: {nodeBChain.Mempool.Count})");
 
                 var minedBlock2 = nodeAChain.MineBlock(charlieWallet.Address);
                 await nodeAP2p.SendBroadcastAsync("Block", minedBlock2);
@@ -760,6 +768,15 @@ while (true)
                 Console.WriteLine($"Після отримання Block #2: Node B Chain.Count = {nodeBChain.Chain.Count}, Node B Mempool.Count = {nodeBChain.Mempool.Count}");
                 Console.WriteLine($"Node B баланс Alice = {nodeBChain.GetBalance(aliceWallet.Address)}, Bob = {nodeBChain.GetBalance(bobWallet.Address)}, Charlie = {nodeBChain.GetBalance(charlieWallet.Address)}");
                 Console.WriteLine($"Node B IsChainValid = {nodeBChain.IsChainValid()}");
+
+                // Перевіряємо зворотний напрямок B -> A після синхронізації першого блоку.
+                var txB = transactionService.CreateTransaction(aliceWallet.Address, bobWallet.Address, 10m, 1m, aliceWallet);
+                var txBResult = nodeBChain.AddTransactionToMempool(txB);
+                Console.WriteLine($"Node B: Transaction TxId={txB.Id} added to mempool: {txBResult.isValid}");
+                await nodeBP2p.SendBroadcastAsync("Transaction", txB);
+                await Task.Delay(300);
+                bool txBOnA = nodeAChain.Mempool.Pending.Any(t => t.Id == txB.Id);
+                Console.WriteLine($"Node A: Transaction TxId={txB.Id} in mempool before mining: {txBOnA} (Count: {nodeAChain.Mempool.Count})");
             }
             finally
             {
